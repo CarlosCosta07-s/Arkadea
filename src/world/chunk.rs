@@ -5,7 +5,7 @@ use bevy::prelude::{IVec3, Resource};
 use super::block::BlockId;
 
 pub const CHUNK_SIZE: i32 = 16;
-pub const CHUNK_HEIGHT: i32 = 48;
+pub const CHUNK_HEIGHT: i32 = 96;
 const CHUNK_VOLUME: usize =
     (CHUNK_SIZE as usize) * (CHUNK_SIZE as usize) * (CHUNK_HEIGHT as usize);
 
@@ -151,12 +151,16 @@ impl VoxelWorld {
             .find(|&y| self.get_block(IVec3::new(x, y, z)).is_solid())
     }
 
-    /// Returns the highest support block while ignoring leaf canopies.
-    /// Leaves remain collidable, but they do not become accidental terrain floors.
+    /// Returns the highest terrain/tree support block while ignoring water,
+    /// ground flowers, and leaf canopies.
     pub fn highest_ground_y(&self, x: i32, z: i32) -> Option<i32> {
         (0..CHUNK_HEIGHT).rev().find(|&y| {
             let block = self.get_block(IVec3::new(x, y, z));
-            block.is_solid() && block != BlockId::Leaves
+            block.is_solid()
+                && !matches!(
+                    block,
+                    BlockId::Leaves | BlockId::BirchLeaves | BlockId::PineLeaves
+                )
         })
     }
 }
@@ -180,6 +184,13 @@ mod tests {
         assert!(world.set_block(position, BlockId::Stone));
         assert_eq!(world.get_block(position), BlockId::Stone);
         assert_eq!(world.get_block(IVec3::new(0, 3, -1)), BlockId::Air);
+    }
+
+    #[test]
+    fn flowers_and_water_do_not_block_player_movement() {
+        assert!(!BlockId::Bluebell.is_solid());
+        assert!(!BlockId::Water.is_solid());
+        assert!(BlockId::BirchWood.is_solid());
     }
 
     #[test]
