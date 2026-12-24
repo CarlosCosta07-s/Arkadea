@@ -19,6 +19,9 @@ const DIMS: [i32; 3] = [CHUNK_SIZE, CHUNK_HEIGHT, CHUNK_SIZE];
 /// are culled consistently even when a neighbor is edited.
 pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
     let mut builder = MeshBuilder::default();
+    let Some(chunk) = world.chunks.get(&coord) else {
+        return builder.finish();
+    };
 
     for axis in 0..3 {
         let u_axis = (axis + 1) % 3;
@@ -39,19 +42,14 @@ pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
                         local[u_axis] = u;
                         local[v_axis] = v;
 
-                        let world_position = IVec3::new(
-                            coord.x * CHUNK_SIZE + local[0],
-                            local[1],
-                            coord.z * CHUNK_SIZE + local[2],
-                        );
-                        let block = world.get_block(world_position);
+                        let block = chunk.get(local[0], local[1], local[2]);
                         if !block.is_solid() {
                             continue;
                         }
 
-                        let neighbor_position = world_position
-                            + axis_vector(axis, sign);
-                        let neighbor = world.get_block(neighbor_position);
+                        let mut neighbor_local = local;
+                        neighbor_local[axis] += sign;
+                        let neighbor = neighbor_block(world, chunk, coord, neighbor_local);
                         if neighbor.is_solid() || neighbor.is_water() {
                             continue;
                         }
@@ -87,6 +85,9 @@ pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
 /// and adjacent water cells share no internal faces.
 pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
     let mut builder = MeshBuilder::default();
+    let Some(chunk) = world.chunks.get(&coord) else {
+        return builder.finish();
+    };
 
     // Greedily merge exposed horizontal water surfaces. Oceans commonly cover
     // most of a chunk at one height, so this turns hundreds of tiny quads into
@@ -96,17 +97,14 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
         top_mask.fill(false);
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
-                let position = IVec3::new(
-                    coord.x * CHUNK_SIZE + x,
-                    y,
-                    coord.z * CHUNK_SIZE + z,
-                );
-                if world.get_block(position).is_water()
-                    && !world.get_block(position + IVec3::Y).is_water()
-                    && !world.get_block(position + IVec3::Y).is_solid()
-                {
-                    top_mask[(z * CHUNK_SIZE + x) as usize] = true;
+                if chunk.get(x, y, z).is_water() {
+                    let above = neighbor_block(world, chunk, coord, [x, y + 1, z]);
+                    if !above.is_water() && !above.is_solid() {
+                        top_mask[(z * CHUNK_SIZE + x) as usize] = true;
+                    }
                 }
+                /*
+                */
             }
         }
         merge_water_top_mask(&mut builder, &mut top_mask, y);
@@ -118,12 +116,7 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
     for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
-                let world_position = IVec3::new(
-                    coord.x * CHUNK_SIZE + x,
-                    y,
-                    coord.z * CHUNK_SIZE + z,
-                );
-                if !world.get_block(world_position).is_water() {
+                if !chunk.get(x, y, z).is_water() {
                     continue;
                 }
 
@@ -131,8 +124,11 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
                     if direction[1] != 0 {
                         continue;
                     }
-                    let neighbor = world.get_block(
-                        world_position + IVec3::new(direction[0], direction[1], direction[2]),
+                    let neighbor = neighbor_block(
+                        world,
+                        chunk,
+                        coord,
+                        [x + direction[0], y + direction[1], z + direction[2]],
                     );
                     if neighbor.is_water() || neighbor.is_solid() {
                         continue;
@@ -150,6 +146,26 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
     }
 
     builder.finish()
+}
+
+fn neighbor_block(
+    world: &VoxelWorld,
+    chunk: &super::chunk::ChunkData,
+    coord: ChunkCoord,
+    local: [i32; 3],
+) -> BlockId {
+    if (0..CHUNK_SIZE).contains(&local[0])
+        && (0..CHUNK_HEIGHT).contains(&local[1])
+        && (0..CHUNK_SIZE).contains(&local[2])
+    {
+        return chunk.get(local[0], local[1], local[2]);
+    }
+
+    world.get_block(IVec3::new(
+        coord.x * CHUNK_SIZE + local[0],
+        local[1],
+        coord.z * CHUNK_SIZE + local[2],
+    ))
 }
 
 fn merge_water_top_mask(builder: &mut MeshBuilder, mask: &mut [bool], y: i32) {
@@ -339,9 +355,7 @@ fn append_flowers(builder: &mut MeshBuilder, world: &VoxelWorld, coord: ChunkCoo
     for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
-                let world_x = coord.x * CHUNK_SIZE + x;
-                let world_z = coord.z * CHUNK_SIZE + z;
-                let block = world.get_block(IVec3::new(world_x, y, world_z));
+                let block = chunk.get(x, y, z);
                 if !block.is_flower() {
                     continue;
                 }
@@ -472,7 +486,28 @@ impl MeshBuilder {
 #[cfg(test)]
 mod tests {
     use super::{merge_face_mask, merge_water_top_mask, MeshBuilder};
-    use crate::world::{block::BlockId, chunk::ChunkCoord};
+    use crate::world::{
+        block::BlockId,
+        chunk::{ChunkCoord, ChunkData},
+        VoxelWorld,
+    };
+
+
+    #[test]
+    fn neighbor_sampling_uses_chunk_data_and_crosses_borders() {
+        let mut world = VoxelWorld::default();
+        let coord = ChunkCoord { x: 0, z: 0 };
+        let mut current = ChunkData::new();
+        current.set(15, 4, 7, BlockId::Grass);
+        let mut east = ChunkData::new();
+        east.set(0, 4, 7, BlockId::Stone);
+        world.chunks.insert(coord, current);
+        world.chunks.insert(ChunkCoord { x: 1, z: 0 }, east);
+
+        let chunk = world.chunks.get(&coord).unwrap();
+        assert_eq!(neighbor_block(&world, chunk, coord, [15, 4, 7]), BlockId::Grass);
+        assert_eq!(neighbor_block(&world, chunk, coord, [16, 4, 7]), BlockId::Stone);
+    }
 
     #[test]
     fn builder_emits_two_triangles_for_a_quad() {
