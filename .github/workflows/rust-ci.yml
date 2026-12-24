@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# Keep only the newest validation run for a branch. This prevents several
+# expensive Bevy builds from competing after a burst of small commits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
