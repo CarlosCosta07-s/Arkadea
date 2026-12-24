@@ -48,7 +48,7 @@ Temperate forests currently mix three tree silhouettes:
 - Birch: taller, lighter trunk with a broad crown.
 - Pine: layered, tapered conifer canopy.
 
-Flower placement is clustered by a low-frequency patch field and then filtered by biome. Woodland species include bluebells, wood anemones, primroses, wild garlic, foxgloves, and lily-of-the-valley. Meadows may contain daisies, poppies, and lavender.
+Flower placement is clustered by a low-frequency patch field and then filtered by biome. Woodland species include bluebells, wood anemones, primroses, wild garlic, foxgloves, lily-of-the-valley, violets, snowdrops, and buttercups. Meadows may contain daisies, poppies, and lavender.
 
 The first pass is intentionally species-aware but still stylized voxel vegetation. Seasonal phenology, species competition, soil pH, pollinators, and local plant communities are future improvements.
 
@@ -62,15 +62,17 @@ The chunk renderer:
 - Batches flowers into crossed double-sided quads instead of creating one render entity per plant.
 - Builds water as a separate translucent mesh.
 
-World generation runs on Bevy's asynchronous compute pool. A shared immutable voxel snapshot is used by parallel mesh jobs. Completed initial meshes are uploaded in bounded batches to avoid creating the entire region's render assets in one frame.
+World generation runs on Bevy's asynchronous compute pool. A shared immutable voxel snapshot is used by parallel mesh jobs. Initial chunks are ordered by squared distance from the current spawn/player focus, and at most eight mesh builds are in flight at once. Completed initial meshes are uploaded in batches capped at four per frame to avoid creating the entire region's render assets in one frame.
 
-Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesced, a single immutable world snapshot is shared across each submitted batch, and at most eight dirty-chunk builds may be in flight. Every chunk has a monotonically increasing mesh version; a worker result is applied only if its version is still current. If a chunk changes while its worker is running, the stale result is discarded and the latest version is queued again. This prevents an older mesh from overwriting a newer edit while keeping expensive mesh construction off the main thread.
+Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesced and prioritized by squared distance from the player's current chunk. A single immutable world snapshot is shared across each submitted batch, and at most eight dirty-chunk builds may be in flight. Every chunk has a monotonically increasing mesh version; a worker result is applied only if its version is still current. If a chunk changes while its worker is running, the stale result is discarded and the latest version is queued again. This prevents an older mesh from overwriting a newer edit while keeping expensive mesh construction off the main thread.
+
+`WorldPerformanceMetrics` records completed initial and dirty mesh builds, the latest/average/peak CPU build duration, and the number of stale results discarded. These counters are instrumentation, not a benchmark claim: they do not yet measure GPU execution time, frame pacing, or memory use.
 
 ## Performance work still required
 
 - Frustum and occlusion-aware chunk visibility.
 - Greedy-mesh benchmarks against the baseline mesher.
-- Camera-distance and visibility prioritization for initial and dirty chunk jobs.
+- Frustum and occlusion-aware visibility to avoid building or uploading chunks that cannot contribute to the current view.
 - Better memory accounting and chunk compression.
 - Distance-based terrain LOD.
 - Texture atlases/material batching and GPU-driven rendering experiments.
