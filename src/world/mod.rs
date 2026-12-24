@@ -209,7 +209,6 @@ fn poll_world_generation(
     // cloning the voxel map once per chunk and keeps mesh jobs off the main
     // thread, following the concurrent chunk-work principle used by C2ME.
     let snapshot = Arc::new(world.clone());
-    let pool = AsyncComputeTaskPool::get();
     let mut coordinates: Vec<ChunkCoord> = world.chunks.keys().copied().collect();
     coordinates.sort_by_key(|coord| chunk_priority(*coord, &focus));
     pending.queue = coordinates.into();
@@ -387,7 +386,7 @@ fn rebuild_dirty_chunks(
     coordinates.truncate(available);
 
     // One immutable snapshot is shared by this batch of background jobs.
-    let snapshot = Arc::new(world.clone());
+    let snapshot = Arc::new(world.mesh_snapshot(&coordinates));
     let pool = AsyncComputeTaskPool::get();
 
     for coord in coordinates {
