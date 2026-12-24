@@ -160,3 +160,42 @@ impl VoxelWorld {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::IVec3;
+
+    use super::{ChunkCoord, ChunkData, VoxelWorld};
+    use crate::world::BlockId;
+
+    #[test]
+    fn negative_world_coordinates_use_euclidean_chunk_mapping() {
+        let mut world = VoxelWorld::default();
+        world.chunks.insert(
+            ChunkCoord { x: -1, z: -1 },
+            ChunkData::new(),
+        );
+
+        let position = IVec3::new(-1, 3, -1);
+        assert!(world.set_block(position, BlockId::Stone));
+        assert_eq!(world.get_block(position), BlockId::Stone);
+        assert_eq!(world.get_block(IVec3::new(0, 3, -1)), BlockId::Air);
+    }
+
+    #[test]
+    fn editing_a_chunk_edge_marks_the_neighbor_for_remeshing() {
+        let mut world = VoxelWorld::default();
+        world.chunks.insert(
+            ChunkCoord { x: 0, z: 0 },
+            ChunkData::new(),
+        );
+        world.chunks.insert(
+            ChunkCoord { x: -1, z: 0 },
+            ChunkData::new(),
+        );
+
+        assert!(world.set_block(IVec3::new(0, 5, 5), BlockId::Grass));
+        assert!(world.dirty_chunks.contains(&ChunkCoord { x: 0, z: 0 }));
+        assert!(world.dirty_chunks.contains(&ChunkCoord { x: -1, z: 0 }));
+    }
+}
