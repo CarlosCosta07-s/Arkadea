@@ -10,8 +10,8 @@ const EYE_HEIGHT: f32 = 1.65;
 const GRAVITY: f32 = 22.0;
 const JUMP_SPEED: f32 = 8.0;
 const MOUSE_SENSITIVITY: f32 = 0.0024;
-const WORLD_MIN: f32 = -31.5;
-const WORLD_MAX: f32 = 47.5;
+const WORLD_MIN: f32 = -63.5;
+const WORLD_MAX: f32 = 79.5;
 const INTERACTION_REACH: f32 = 8.0;
 
 #[derive(Component)]
@@ -68,8 +68,12 @@ fn spawn_player_when_ready(
                     continue;
                 };
                 let feet_cell = IVec3::new(x, ground_y + 1, z);
-                if world.get_block(feet_cell) == BlockId::Air
-                    && world.get_block(feet_cell + IVec3::Y) == BlockId::Air
+                let feet_block = world.get_block(feet_cell);
+                let head_block = world.get_block(feet_cell + IVec3::Y);
+                if !feet_block.is_solid()
+                    && !feet_block.is_water()
+                    && !head_block.is_solid()
+                    && !head_block.is_water()
                 {
                     spawn = Some((x, ground_y, z));
                     break 'search;
