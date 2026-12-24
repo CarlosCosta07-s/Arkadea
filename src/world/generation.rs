@@ -63,7 +63,8 @@ pub fn generate_world(world: &mut VoxelWorld) {
                     }
 
                     if let Some(water_y) = hydro.water_surface(world_x, world_z) {
-                        for y in ground_y + 1..=water_y.min(CHUNK_HEIGHT - 1) as i32 {
+                        let water_y = (water_y as i32).min(CHUNK_HEIGHT - 1);
+                        for y in ground_y + 1..=water_y {
                             chunk.set(local_x, y, local_z, BlockId::Water);
                         }
                     }
