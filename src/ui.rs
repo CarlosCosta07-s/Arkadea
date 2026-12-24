@@ -11,7 +11,7 @@ impl Plugin for HudPlugin {
 fn spawn_hud(mut commands: Commands) {
     commands.spawn((
         Text::new(
-            "ARKADEA  /  FIRST LAND\n\n             WASD  Move     Mouse  Look\n             Space  Jump    Shift  Sprint\n             LMB  Remove    RMB  Place\n             1 Grass   2 Dirt   3 Stone\n             4 Sand    5 Wood\n\n             Middle click to capture mouse  |  Esc to release",
+            "ARKADEA  /  FIRST LAND\n\n             WASD  Move     Mouse  Look\n             Space  Jump    Shift  Sprint\n             LMB  Remove    RMB  Place\n             1 Grass   2 Dirt   3 Stone\n             4 Sand    5 Wood\n\n             Middle mouse to capture  |  Esc to release",
         ),
         TextFont {
             font_size: 15.0,
