@@ -7,6 +7,7 @@ pub enum Biome {
     #[default]
     Meadow,
     TemperateForest,
+    Tundra,
     Mountain,
     AlpineMeadow,
     River,
@@ -20,6 +21,7 @@ impl Biome {
             Self::Beach => "Coastal Beach",
             Self::Meadow => "Temperate Meadow",
             Self::TemperateForest => "Temperate Forest",
+            Self::Tundra => "Tundra",
             Self::Mountain => "Mountain",
             Self::AlpineMeadow => "Alpine Meadow",
             Self::River => "River",
