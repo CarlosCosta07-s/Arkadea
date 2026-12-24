@@ -6,11 +6,129 @@ use bevy::{
 };
 
 use super::{
-    chunk::{ChunkCoord, CHUNK_SIZE},
+    block::BlockId,
+    chunk::{ChunkCoord, CHUNK_HEIGHT, CHUNK_SIZE},
+    noise,
     VoxelWorld,
 };
 
-const FACES: [([i32; 3], [[f32; 3]; 4], [f32; 3], f32); 6] = [
+const DIMS: [i32; 3] = [CHUNK_SIZE, CHUNK_HEIGHT, CHUNK_SIZE];
+
+/// Greedy meshing merges adjacent coplanar faces with the same block material
+/// into one quad. The world is queried across chunk borders, so shared faces
+/// are culled consistently even when a neighbor is edited.
+pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
+    let mut builder = MeshBuilder::default();
+
+    for axis in 0..3 {
+        let u_axis = (axis + 1) % 3;
+        let v_axis = (axis + 2) % 3;
+        let u_size = DIMS[u_axis] as usize;
+        let v_size = DIMS[v_axis] as usize;
+
+        for sign in [-1_i32, 1_i32] {
+            let mut mask = vec![None; u_size * v_size];
+
+            for layer in 0..DIMS[axis] {
+                mask.fill(None);
+
+                for v in 0..DIMS[v_axis] {
+                    for u in 0..DIMS[u_axis] {
+                        let mut local = [0_i32; 3];
+                        local[axis] = layer;
+                        local[u_axis] = u;
+                        local[v_axis] = v;
+
+                        let world_position = IVec3::new(
+                            coord.x * CHUNK_SIZE + local[0],
+                            local[1],
+                            coord.z * CHUNK_SIZE + local[2],
+                        );
+                        let block = world.get_block(world_position);
+                        if !block.is_solid() {
+                            continue;
+                        }
+
+                        let neighbor_position = world_position
+                            + axis_vector(axis, sign);
+                        let neighbor = world.get_block(neighbor_position);
+                        if neighbor.is_solid() || neighbor.is_water() {
+                            continue;
+                        }
+
+                        mask[v as usize * u_size + u as usize] = Some(block);
+                    }
+                }
+
+                merge_face_mask(
+                    &mut builder,
+                    &mut mask,
+                    coord,
+                    axis,
+                    sign,
+                    layer,
+                    u_axis,
+                    v_axis,
+                    u_size,
+                    v_size,
+                );
+            }
+        }
+    }
+
+    // Flowers are non-colliding crossed billboards, not cube geometry. They
+    // are batched into the same chunk mesh and therefore do not create one
+    // render entity per plant.
+    append_flowers(&mut builder, world, coord);
+    builder.finish()
+}
+
+/// Water has its own translucent material. Only exposed surfaces are emitted,
+/// and adjacent water cells share no internal faces.
+pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
+    let mut builder = MeshBuilder::default();
+
+    for y in 0..CHUNK_HEIGHT {
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                let world_position = IVec3::new(
+                    coord.x * CHUNK_SIZE + x,
+                    y,
+                    coord.z * CHUNK_SIZE + z,
+                );
+                if !world.get_block(world_position).is_water() {
+                    continue;
+                }
+
+                for (direction, corners, normal, _) in WATER_FACES {
+                    let neighbor = world.get_block(world_position + direction);
+                    if neighbor.is_water() || neighbor.is_solid() {
+                        continue;
+                    }
+
+                    // The bottom face never contributes to the visible water
+                    // surface and can safely be omitted.
+                    if normal[1] < 0.0 {
+                        continue;
+                    }
+
+                    let positions = corners.map(|corner| {
+                        [
+                            x as f32 + corner[0],
+                            y as f32 + corner[1],
+                            z as f32 + corner[2],
+                        ]
+                    });
+                    builder.quad(positions, normal, [0.78, 0.91, 1.0, 0.78], false);
+                }
+            }
+        }
+    }
+
+    builder.finish()
+}
+
+const WATER_FACES: [([i32; 3], [[f32; 3]; 4], [f32; 3], f32); 6] = [
     (
         [0, 1, 0],
         [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]],
@@ -21,105 +139,284 @@ const FACES: [([i32; 3], [[f32; 3]; 4], [f32; 3], f32); 6] = [
         [0, -1, 0],
         [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
         [0.0, -1.0, 0.0],
-        0.55,
+        1.0,
     ),
     (
         [1, 0, 0],
         [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]],
         [1.0, 0.0, 0.0],
-        0.78,
+        1.0,
     ),
     (
         [-1, 0, 0],
         [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]],
         [-1.0, 0.0, 0.0],
-        0.72,
+        1.0,
     ),
     (
         [0, 0, 1],
         [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]],
         [0.0, 0.0, 1.0],
-        0.82,
+        1.0,
     ),
     (
         [0, 0, -1],
         [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
         [0.0, 0.0, -1.0],
-        0.74,
+        1.0,
     ),
 ];
 
-/// Creates one mesh per chunk and omits every face touching another solid
-/// voxel. This is the baseline chunk mesher; greedy face merging can replace
-/// it without changing world storage or gameplay code.
-pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
-    let mut positions: Vec<[f32; 3]> = Vec::new();
-    let mut normals: Vec<[f32; 3]> = Vec::new();
-    let mut colors: Vec<[f32; 4]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
+fn merge_face_mask(
+    builder: &mut MeshBuilder,
+    mask: &mut [Option<BlockId>],
+    coord: ChunkCoord,
+    axis: usize,
+    sign: i32,
+    layer: i32,
+    u_axis: usize,
+    v_axis: usize,
+    u_size: usize,
+    v_size: usize,
+) {
+    for v in 0..v_size {
+        let mut u = 0;
+        while u < u_size {
+            let index = v * u_size + u;
+            let Some(block) = mask[index] else {
+                u += 1;
+                continue;
+            };
 
-    for y in 0..super::chunk::CHUNK_HEIGHT {
+            let mut width = 1;
+            while u + width < u_size && mask[index + width] == Some(block) {
+                width += 1;
+            }
+
+            let mut height = 1;
+            'height: while v + height < v_size {
+                for offset in 0..width {
+                    if mask[(v + height) * u_size + u + offset] != Some(block) {
+                        break 'height;
+                    }
+                }
+                height += 1;
+            }
+
+            for row in 0..height {
+                for column in 0..width {
+                    mask[(v + row) * u_size + u + column] = None;
+                }
+            }
+
+            let mut base = [0.0_f32; 3];
+            base[axis] = if sign > 0 {
+                (layer + 1) as f32
+            } else {
+                layer as f32
+            };
+            base[u_axis] = u as f32;
+            base[v_axis] = v as f32;
+
+            let mut along_u = [0.0_f32; 3];
+            let mut along_v = [0.0_f32; 3];
+            along_u[u_axis] = width as f32;
+            along_v[v_axis] = height as f32;
+
+            let p0 = base;
+            let p1 = add_vec(base, along_u);
+            let p2 = add_vec(p1, along_v);
+            let p3 = add_vec(base, along_v);
+            let positions = if sign > 0 {
+                [p0, p1, p2, p3]
+            } else {
+                [p0, p3, p2, p1]
+            };
+
+            let world_x = coord.x * CHUNK_SIZE + base[0] as i32;
+            let world_z = coord.z * CHUNK_SIZE + base[2] as i32;
+            let variation = 0.96
+                + noise::hash01(world_x, world_z, layer as u32 ^ block as u32) * 0.08;
+            let mut color = block.base_color();
+            let shade = face_shade(axis, sign);
+            color[0] *= variation * shade;
+            color[1] *= variation * shade;
+            color[2] *= variation * shade;
+
+            let mut normal = [0.0_f32; 3];
+            normal[axis] = sign as f32;
+            builder.quad(
+                positions,
+                normal,
+                [color[0], color[1], color[2], 1.0],
+                false,
+            );
+
+            u += width;
+        }
+    }
+}
+
+fn append_flowers(builder: &mut MeshBuilder, world: &VoxelWorld, coord: ChunkCoord) {
+    for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let world_x = coord.x * CHUNK_SIZE + x;
                 let world_z = coord.z * CHUNK_SIZE + z;
                 let block = world.get_block(IVec3::new(world_x, y, world_z));
-
-                if !block.is_solid() {
+                if !block.is_flower() {
                     continue;
                 }
 
-                for (neighbor, corners, normal, shade) in FACES {
-                    let neighbor_position = IVec3::new(
-                        world_x + neighbor[0],
-                        y + neighbor[1],
-                        world_z + neighbor[2],
-                    );
+                let height = block.flower_height();
+                let center_x = x as f32 + 0.5;
+                let center_z = z as f32 + 0.5;
+                let stem_top = y as f32 + height * 0.66;
+                let flower_top = y as f32 + height;
 
-                    if world.get_block(neighbor_position).is_solid() {
-                        continue;
-                    }
+                let stem_color = [0.16, 0.34, 0.12, 1.0];
+                let stem_width = 0.035;
+                let stem_a = [
+                    [center_x - stem_width, y as f32, center_z],
+                    [center_x - stem_width, stem_top, center_z],
+                    [center_x + stem_width, stem_top, center_z],
+                    [center_x + stem_width, y as f32, center_z],
+                ];
+                builder.quad(stem_a, [0.0, 0.0, 1.0], stem_color, true);
 
-                    let first_vertex = positions.len() as u32;
-                    let base = block.base_color();
-                    let variation = 0.96
-                        + super::generation::hash01(world_x, world_z, y as u32) * 0.08;
+                let bloom = block.base_color();
+                let bloom_color = [bloom[0], bloom[1], bloom[2], 1.0];
+                let lower = stem_top - 0.035;
+                let petals = [
+                    [
+                        [x as f32 + 0.17, lower, z as f32 + 0.17],
+                        [x as f32 + 0.17, flower_top, z as f32 + 0.17],
+                        [x as f32 + 0.83, flower_top, z as f32 + 0.83],
+                        [x as f32 + 0.83, lower, z as f32 + 0.83],
+                    ],
+                    [
+                        [x as f32 + 0.83, lower, z as f32 + 0.17],
+                        [x as f32 + 0.83, flower_top, z as f32 + 0.17],
+                        [x as f32 + 0.17, flower_top, z as f32 + 0.83],
+                        [x as f32 + 0.17, lower, z as f32 + 0.83],
+                    ],
+                ];
 
-                    for corner in corners {
-                        positions.push([
-                            x as f32 + corner[0],
-                            y as f32 + corner[1],
-                            z as f32 + corner[2],
-                        ]);
-                        normals.push(normal);
-                        colors.push([
-                            base[0] * shade * variation,
-                            base[1] * shade * variation,
-                            base[2] * shade * variation,
-                            1.0,
-                        ]);
-                    }
-
-                    indices.extend_from_slice(&[
-                        first_vertex,
-                        first_vertex + 1,
-                        first_vertex + 2,
-                        first_vertex,
-                        first_vertex + 2,
-                        first_vertex + 3,
-                    ]);
+                for petal_plane in petals {
+                    builder.quad(petal_plane, [0.0, 0.0, 1.0], bloom_color, true);
                 }
             }
         }
     }
+}
 
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+#[inline]
+fn axis_vector(axis: usize, sign: i32) -> IVec3 {
+    match axis {
+        0 => IVec3::new(sign, 0, 0),
+        1 => IVec3::new(0, sign, 0),
+        _ => IVec3::new(0, 0, sign),
+    }
+}
+
+#[inline]
+fn add_vec(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+#[inline]
+fn face_shade(axis: usize, sign: i32) -> f32 {
+    match (axis, sign) {
+        (1, 1) => 1.0,
+        (1, -1) => 0.56,
+        (0, 1) => 0.80,
+        (0, -1) => 0.74,
+        (2, 1) => 0.84,
+        _ => 0.76,
+    }
+}
+
+#[derive(Default)]
+struct MeshBuilder {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+}
+
+impl MeshBuilder {
+    fn quad(
+        &mut self,
+        positions: [[f32; 3]; 4],
+        normal: [f32; 3],
+        color: [f32; 4],
+        double_sided: bool,
+    ) {
+        let first = self.positions.len() as u32;
+        self.positions.extend_from_slice(&positions);
+        self.normals.extend([normal; 4]);
+        self.colors.extend([color; 4]);
+
+        self.indices.extend_from_slice(&[
+            first,
+            first + 1,
+            first + 2,
+            first,
+            first + 2,
+            first + 3,
+        ]);
+
+        if double_sided {
+            self.indices.extend_from_slice(&[
+                first + 2,
+                first + 1,
+                first,
+                first + 3,
+                first + 2,
+                first,
+            ]);
+        }
+    }
+
+    fn finish(self) -> Mesh {
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
+        mesh.insert_indices(Indices::U32(self.indices));
+        mesh
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MeshBuilder;
+
+    #[test]
+    fn builder_emits_two_triangles_for_a_quad() {
+        let mut builder = MeshBuilder::default();
+        builder.quad(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+            false,
+        );
+        assert_eq!(builder.positions.len(), 4);
+        assert_eq!(builder.indices.len(), 6);
+    }
+
+    #[test]
+    fn flower_quad_is_double_sided() {
+        let mut builder = MeshBuilder::default();
+        builder.quad(
+            [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]],
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+            true,
+        );
+        assert_eq!(builder.indices.len(), 12);
+    }
 }
