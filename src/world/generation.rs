@@ -110,9 +110,9 @@ fn generate_trees(world: &mut VoxelWorld, hydro: &HydrologyMap) {
                 continue;
             }
 
-            let Some(ground_y) = world.highest_ground_y(x, z) else {
-                continue;
-            };
+            // The hydrology field already stores the exact surface height.
+            // Avoid scanning up to CHUNK_HEIGHT voxels for every tree candidate.
+            let ground_y = hydro.ground_height(x, z) as i32;
             let ground = world.get_block(IVec3::new(x, ground_y, z));
             if ground != BlockId::Grass
                 || world.get_block(IVec3::new(x, ground_y + 1, z)) != BlockId::Air
@@ -212,9 +212,9 @@ fn generate_forest_floor(world: &mut VoxelWorld, hydro: &HydrologyMap) {
             }
 
             let biome = hydro.biome(x, z);
-            let Some(ground_y) = world.highest_ground_y(x, z) else {
-                continue;
-            };
+            // Reuse the geographic height field instead of vertically scanning
+            // the voxel column for a support block already known to generation.
+            let ground_y = hydro.ground_height(x, z) as i32;
             if world.get_block(IVec3::new(x, ground_y, z)) != BlockId::Grass
                 || world.get_block(IVec3::new(x, ground_y + 1, z)) != BlockId::Air
             {
