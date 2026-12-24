@@ -301,7 +301,14 @@ fn rebuild_dirty_chunks(
         return;
     }
 
-    let mut coordinates: Vec<_> = pending.queued.iter().copied().collect();
+    // A chunk with an active worker stays queued, but never gets a second
+    // concurrent job. Its newest snapshot is scheduled after that worker ends.
+    let mut coordinates: Vec<_> = pending
+        .queued
+        .iter()
+        .copied()
+        .filter(|coord| !pending.in_flight.contains(coord))
+        .collect();
     coordinates.sort_by_key(|coord| (coord.z, coord.x));
     coordinates.truncate(available);
 
