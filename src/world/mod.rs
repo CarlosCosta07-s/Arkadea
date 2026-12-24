@@ -416,7 +416,11 @@ fn rebuild_dirty_chunks(
 
 #[cfg(test)]
 mod mesh_version_tests {
-    use super::ChunkMeshVersions;
+    use std::time::Duration;
+
+    use bevy::prelude::Vec2;
+
+    use super::{chunk_priority, ChunkFocus, ChunkMeshVersions, WorldPerformanceMetrics};
     use crate::world::ChunkCoord;
 
     #[test]
@@ -429,5 +433,28 @@ mod mesh_version_tests {
 
         assert!(versions.is_current(coord, second));
         assert!(!versions.is_current(coord, first));
+    }
+
+    #[test]
+    fn chunk_priority_prefers_nearby_chunks_including_negative_coordinates() {
+        let focus = ChunkFocus(Vec2::new(-16.0, 16.0));
+        let nearby = chunk_priority(ChunkCoord { x: -1, z: 1 }, &focus);
+        let distant = chunk_priority(ChunkCoord { x: 2, z: -2 }, &focus);
+
+        assert!(nearby.0 < distant.0);
+    }
+
+    #[test]
+    fn mesh_metrics_track_build_counts_and_durations() {
+        let mut metrics = WorldPerformanceMetrics::default();
+        metrics.record_build(Duration::from_millis(4), false);
+        metrics.record_build(Duration::from_millis(8), true);
+
+        assert_eq!(metrics.total_mesh_builds, 2);
+        assert_eq!(metrics.initial_mesh_builds, 1);
+        assert_eq!(metrics.dirty_mesh_builds, 1);
+        assert_eq!(metrics.last_mesh_build_ms, 8.0);
+        assert_eq!(metrics.average_mesh_build_ms, 6.0);
+        assert_eq!(metrics.peak_mesh_build_ms, 8.0);
     }
 }
