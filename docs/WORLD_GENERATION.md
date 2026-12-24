@@ -62,16 +62,18 @@ The chunk renderer:
 - Batches flowers into crossed double-sided quads instead of creating one render entity per plant.
 - Builds water as a separate translucent mesh.
 
-World generation runs on Bevy's asynchronous compute pool. A shared immutable voxel snapshot is used by parallel mesh jobs. Completed meshes are uploaded in bounded batches to avoid creating the entire region's render assets in one frame.
+World generation runs on Bevy's asynchronous compute pool. A shared immutable voxel snapshot is used by parallel mesh jobs. Completed initial meshes are uploaded in bounded batches to avoid creating the entire region's render assets in one frame.
+
+Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesced, a single immutable world snapshot is shared across each submitted batch, and at most eight dirty-chunk builds may be in flight. Every chunk has a monotonically increasing mesh version; a worker result is applied only if its version is still current. If a chunk changes while its worker is running, the stale result is discarded and the latest version is queued again. This prevents an older mesh from overwriting a newer edit while keeping expensive mesh construction off the main thread.
 
 ## Performance work still required
 
 - Frustum and occlusion-aware chunk visibility.
 - Greedy-mesh benchmarks against the baseline mesher.
-- Asynchronous remeshing after edits (initial rebuild path is still synchronous).
+- Camera-distance and visibility prioritization for initial and dirty chunk jobs.
 - Better memory accounting and chunk compression.
 - Distance-based terrain LOD.
 - Texture atlases/material batching and GPU-driven rendering experiments.
-- Infinite chunk streaming and cancellation of obsolete generation jobs.
+- Infinite chunk streaming and cancellation of obsolete world-generation jobs.
 
 No performance percentage is claimed until these systems have reproducible benchmark results.
