@@ -22,6 +22,7 @@ The current prototype contains:
 - Greedy chunk meshing that fuses adjacent coplanar faces of the same block type.
 - Separate translucent water meshes and batched crossed flower geometry.
 - Background world generation and parallel chunk-mesh jobs, with a bounded mesh-upload budget per frame.
+- Asynchronous dirty-chunk remeshing with coalesced edits, an eight-job in-flight limit, and per-chunk version checks that discard stale results.
 - First-person movement, jumping, sprinting, block selection, and voxel editing.
 
 This is an active prototype, not a finished or yet performance-certified game. The starting region is bounded. Infinite chunk streaming, caves, a full fluid simulation, inventory, crafting, saving/loading, multiplayer, and platform ports are still future work.
@@ -75,9 +76,9 @@ Voxel data is independent from render meshes. The geographic map is also indepen
 
 ## Rendering and performance direction
 
-The current renderer uses a custom greedy mesher, cross-batched flower geometry, a separate water pass, immutable world snapshots for worker tasks, and staged uploads. These are original implementations of general ideas explored in high-performance voxel renderers and chunk-generation mods.
+The current renderer uses a custom greedy mesher, cross-batched flower geometry, a separate water pass, immutable world snapshots for worker tasks, version-checked asynchronous dirty-chunk rebuilds, and staged uploads. These are original implementations of general ideas explored in high-performance voxel renderers and chunk-generation mods.
 
-They are not yet a claim of parity with specialized GPU renderers. The next performance work is profiling, visible-chunk culling, mesh reuse, asynchronous dirty-chunk rebuilds, and distance-based levels of detail.
+They are not yet a claim of parity with specialized GPU renderers. The next performance work is profiling, visible-chunk culling, camera-distance job prioritization, mesh reuse, and distance-based levels of detail.
 
 ## Roadmap
 
