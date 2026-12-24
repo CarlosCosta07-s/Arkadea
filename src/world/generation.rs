@@ -256,6 +256,12 @@ fn forest_flower(patch: f32, roll: f32) -> Option<BlockId> {
         Some(BlockId::Foxglove)
     } else if patch > -0.15 && patch < 0.10 && roll < 0.025 {
         Some(BlockId::LilyOfTheValley)
+    } else if patch < -0.22 && roll < 0.085 {
+        Some(BlockId::Violet)
+    } else if patch < -0.34 && roll < 0.065 {
+        Some(BlockId::Snowdrop)
+    } else if patch > 0.24 && roll < 0.055 {
+        Some(BlockId::Buttercup)
     } else {
         None
     }
