@@ -10,6 +10,9 @@ const EYE_HEIGHT: f32 = 1.65;
 const GRAVITY: f32 = 22.0;
 const JUMP_SPEED: f32 = 8.0;
 const MOUSE_SENSITIVITY: f32 = 0.0024;
+const WORLD_MIN: f32 = -31.5;
+const WORLD_MAX: f32 = 47.5;
+const INTERACTION_REACH: f32 = 8.0;
 
 #[derive(Component)]
 struct PlayerCamera;
@@ -114,10 +117,28 @@ fn move_player(
             5.2
         };
 
-        let candidate = transform.translation + direction * speed * delta_seconds;
+        let raw_candidate = transform.translation + direction * speed * delta_seconds;
+        let mut candidate = Vec3::new(
+            raw_candidate.x.clamp(WORLD_MIN, WORLD_MAX),
+            raw_candidate.y,
+            raw_candidate.z.clamp(WORLD_MIN, WORLD_MAX),
+        );
+
+        // A one-block step allowance keeps the controller usable on voxel
+        // terrain without introducing a heavyweight physics dependency.
+        if motion.grounded {
+            if let Some(next_ground) = world
+                .highest_ground_y(candidate.x.floor() as i32, candidate.z.floor() as i32)
+                .map(|y| y as f32 + 1.0 + EYE_HEIGHT)
+            {
+                if (next_ground - transform.translation.y).abs() <= 1.05 {
+                    candidate.y = next_ground;
+                }
+            }
+        }
+
         if can_occupy(&world, candidate) {
-            transform.translation.x = candidate.x;
-            transform.translation.z = candidate.z;
+            transform.translation = candidate;
         }
     }
 
@@ -184,6 +205,28 @@ fn can_occupy(world: &VoxelWorld, eye_position: Vec3) -> bool {
     true
 }
 
+fn block_intersects_player(block: IVec3, eye_position: Vec3) -> bool {
+    let block_min = Vec3::new(block.x as f32, block.y as f32, block.z as f32);
+    let block_max = block_min + Vec3::ONE;
+    let player_min = Vec3::new(
+        eye_position.x - 0.25,
+        eye_position.y - EYE_HEIGHT,
+        eye_position.z - 0.25,
+    );
+    let player_max = Vec3::new(
+        eye_position.x + 0.25,
+        eye_position.y + 0.15,
+        eye_position.z + 0.25,
+    );
+
+    block_min.x < player_max.x
+        && block_max.x > player_min.x
+        && block_min.y < player_max.y
+        && block_max.y > player_min.y
+        && block_min.z < player_max.z
+        && block_max.z > player_min.z
+}
+
 fn interact_with_world(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -222,29 +265,64 @@ fn interact_with_world(
 
     if remove {
         world.set_block(hit, BlockId::Air);
-    } else if place {
-        let player_cell = origin.floor().as_ivec3();
-        if adjacent != player_cell && world.get_block(adjacent) == BlockId::Air {
-            world.set_block(adjacent, selected.0);
-        }
+    } else if place
+        && world.get_block(adjacent) == BlockId::Air
+        && !block_intersects_player(adjacent, origin)
+    {
+        world.set_block(adjacent, selected.0);
     }
 }
 
+/// Amanatides–Woo voxel traversal: visits each crossed cell once and returns
+/// the exact empty cell adjacent to the first solid block.
 fn trace_voxel(
     world: &VoxelWorld,
     origin: Vec3,
     direction: Vec3,
 ) -> Option<(IVec3, IVec3)> {
-    let mut previous = origin.floor().as_ivec3();
+    let mut cell = origin.floor().as_ivec3();
+    let step = IVec3::new(
+        sign_step(direction.x),
+        sign_step(direction.y),
+        sign_step(direction.z),
+    );
 
-    // Small fixed steps keep this first interaction pass easy to audit. A
-    // voxel DDA traversal will replace it as part of the interaction upgrade.
-    for step in 1..=240 {
-        let distance = step as f32 * 0.035;
-        let cell = (origin + direction * distance).floor().as_ivec3();
+    let infinity = f32::INFINITY;
+    let delta = Vec3::new(
+        if direction.x == 0.0 { infinity } else { direction.x.abs().recip() },
+        if direction.y == 0.0 { infinity } else { direction.y.abs().recip() },
+        if direction.z == 0.0 { infinity } else { direction.z.abs().recip() },
+    );
 
-        if cell == previous {
-            continue;
+    let mut max = Vec3::new(
+        first_boundary_distance(origin.x, cell.x, direction.x),
+        first_boundary_distance(origin.y, cell.y, direction.y),
+        first_boundary_distance(origin.z, cell.z, direction.z),
+    );
+
+    if world.get_block(cell).is_solid() {
+        return Some((cell, cell));
+    }
+
+    let mut previous = cell;
+    for _ in 0..256 {
+        let distance;
+        if max.x <= max.y && max.x <= max.z {
+            distance = max.x;
+            cell.x += step.x;
+            max.x += delta.x;
+        } else if max.y <= max.z {
+            distance = max.y;
+            cell.y += step.y;
+            max.y += delta.y;
+        } else {
+            distance = max.z;
+            cell.z += step.z;
+            max.z += delta.z;
+        }
+
+        if distance > INTERACTION_REACH {
+            break;
         }
 
         if world.get_block(cell).is_solid() {
@@ -255,4 +333,26 @@ fn trace_voxel(
     }
 
     None
+}
+
+#[inline]
+fn sign_step(value: f32) -> i32 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+#[inline]
+fn first_boundary_distance(origin: f32, cell: i32, direction: f32) -> f32 {
+    if direction > 0.0 {
+        (cell as f32 + 1.0 - origin) / direction
+    } else if direction < 0.0 {
+        (origin - cell as f32) / -direction
+    } else {
+        f32::INFINITY
+    }
 }
