@@ -1,41 +1,56 @@
 use bevy::prelude::IVec3;
 
 use super::{
+    biome::Biome,
     block::BlockId,
     chunk::{ChunkCoord, ChunkData, CHUNK_HEIGHT, CHUNK_SIZE},
+    hydrology::HydrologyMap,
+    noise,
     VoxelWorld,
 };
 
-const WORLD_RADIUS: i32 = 2;
+const WORLD_RADIUS: i32 = 4;
 
-/// Generates a deterministic 5x5 chunk starting area and decorates it.
-/// The world seed is stored with the world data and will later drive streaming
-/// and save-game regeneration.
+/// Generates the starting region from one shared geographic field. The
+/// hydrology map is sampled independently of chunk boundaries, so the same
+/// seed produces the same rivers and terrain even when chunk order changes.
 pub fn generate_world(world: &mut VoxelWorld) {
+    let hydro = HydrologyMap::generate(world.seed);
+
+    // Allocate every chunk before placing vegetation. This allows tree crowns
+    // and river banks to cross chunk borders without special-case generation.
     for chunk_z in -WORLD_RADIUS..=WORLD_RADIUS {
         for chunk_x in -WORLD_RADIUS..=WORLD_RADIUS {
             let coord = ChunkCoord {
                 x: chunk_x,
                 z: chunk_z,
             };
-            let mut chunk = ChunkData::new();
+            world.chunks.insert(coord, ChunkData::new());
+        }
+    }
 
+    for chunk_z in -WORLD_RADIUS..=WORLD_RADIUS {
+        for chunk_x in -WORLD_RADIUS..=WORLD_RADIUS {
+            let coord = ChunkCoord {
+                x: chunk_x,
+                z: chunk_z,
+            };
+            let chunk = world.chunks.get_mut(&coord).expect("chunk allocated");
             for local_z in 0..CHUNK_SIZE {
                 for local_x in 0..CHUNK_SIZE {
                     let world_x = chunk_x * CHUNK_SIZE + local_x;
                     let world_z = chunk_z * CHUNK_SIZE + local_z;
-                    let height = terrain_height(world_x, world_z, world.seed)
-                        .clamp(2, CHUNK_HEIGHT - 6);
-                    let surface = if height <= 7 {
-                        BlockId::Sand
-                    } else {
-                        BlockId::Grass
-                    };
+                    let biome = hydro.biome(world_x, world_z);
+                    let ground_y = hydro
+                        .ground_height(world_x, world_z)
+                        .clamp(2, CHUNK_HEIGHT - 10) as i32;
+                    let surface = surface_block(biome);
 
-                    for y in 0..=height {
-                        let block = if y == height {
+                    for y in 0..=ground_y {
+                        let depth = ground_y - y;
+                        let block = if depth == 0 {
                             surface
-                        } else if y >= height - 3 {
+                        } else if depth <= 3 && surface != BlockId::Stone {
                             if surface == BlockId::Sand {
                                 BlockId::Sand
                             } else {
@@ -44,137 +59,216 @@ pub fn generate_world(world: &mut VoxelWorld) {
                         } else {
                             BlockId::Stone
                         };
-
                         chunk.set(local_x, y, local_z, block);
+                    }
+
+                    if let Some(water_y) = hydro.water_surface(world_x, world_z) {
+                        for y in ground_y + 1..=water_y.min(CHUNK_HEIGHT - 1) as i32 {
+                            chunk.set(local_x, y, local_z, BlockId::Water);
+                        }
                     }
                 }
             }
-
-            world.chunks.insert(coord, chunk);
         }
     }
 
-    generate_trees(world);
+    generate_trees(world, &hydro);
+    generate_forest_floor(world, &hydro);
+    world.dirty_chunks.clear();
 }
 
-fn generate_trees(world: &mut VoxelWorld) {
+fn surface_block(biome: Biome) -> BlockId {
+    match biome {
+        Biome::Ocean | Biome::Beach | Biome::River | Biome::Lake => BlockId::Sand,
+        Biome::Mountain => BlockId::Stone,
+        Biome::AlpineMeadow => BlockId::Snow,
+        Biome::Meadow | Biome::TemperateForest => BlockId::Grass,
+    }
+}
+
+fn generate_trees(world: &mut VoxelWorld, hydro: &HydrologyMap) {
     let min = -WORLD_RADIUS * CHUNK_SIZE;
     let max = (WORLD_RADIUS + 1) * CHUNK_SIZE;
 
     for z in min..max {
         for x in min..max {
-            if x.abs() < 6 && z.abs() < 6 {
+            if x.abs() < 8 && z.abs() < 8 {
                 continue;
             }
 
-            if hash01(x, z, world.seed ^ 0x71EE_5EED) < 0.996 {
+            if hydro.biome(x, z) != Biome::TemperateForest {
                 continue;
             }
 
-            let Some(ground_y) = world.highest_solid_y(x, z) else {
+            let density_noise = noise::fbm(
+                x as f32 * 0.075,
+                z as f32 * 0.075,
+                world.seed ^ 0x71EE_5EED,
+            );
+            let placement = noise::hash01(x, z, world.seed ^ 0xA11C_E123);
+            if density_noise < -0.05 || placement > 0.038 {
+                continue;
+            }
+
+            let Some(ground_y) = world.highest_ground_y(x, z) else {
                 continue;
             };
-
-            if world.get_block(IVec3::new(x, ground_y, z)) != BlockId::Grass {
+            let ground = world.get_block(IVec3::new(x, ground_y, z));
+            if ground != BlockId::Grass
+                || world.get_block(IVec3::new(x, ground_y + 1, z)) != BlockId::Air
+            {
                 continue;
             }
 
-            let trunk_height = 4 + (hash01(x, z, world.seed ^ 0xA11C_E123) * 2.0) as i32;
-            for dy in 1..=trunk_height {
-                world.set_block(IVec3::new(x, ground_y + dy, z), BlockId::Wood);
-            }
+            let species = noise::hash01(x, z, world.seed ^ 0xB17C_0001);
+            let tree = if species < 0.24 {
+                TreeKind::Birch
+            } else if species < 0.38 {
+                TreeKind::Pine
+            } else {
+                TreeKind::Oak
+            };
 
-            let crown_y = ground_y + trunk_height;
-            for dy in 0..=3 {
-                let radius = if dy == 3 { 1 } else { 2 };
+            grow_tree(world, x, ground_y, z, tree, world.seed);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TreeKind {
+    Oak,
+    Birch,
+    Pine,
+}
+
+fn grow_tree(world: &mut VoxelWorld, x: i32, ground_y: i32, z: i32, kind: TreeKind, seed: u32) {
+    let height = match kind {
+        TreeKind::Oak => 5 + (noise::hash01(x, z, seed ^ 0x0A0A_0001) * 3.0) as i32,
+        TreeKind::Birch => 6 + (noise::hash01(x, z, seed ^ 0xB1AC_0002) * 4.0) as i32,
+        TreeKind::Pine => 8 + (noise::hash01(x, z, seed ^ 0x91AE_0003) * 4.0) as i32,
+    };
+
+    let (trunk, foliage) = match kind {
+        TreeKind::Oak => (BlockId::Wood, BlockId::Leaves),
+        TreeKind::Birch => (BlockId::BirchWood, BlockId::BirchLeaves),
+        TreeKind::Pine => (BlockId::PineWood, BlockId::PineLeaves),
+    };
+
+    for dy in 1..=height {
+        world.set_block(IVec3::new(x, ground_y + dy, z), trunk);
+    }
+
+    match kind {
+        TreeKind::Pine => {
+            // Layered conifer silhouette: broad low branches taper to a point.
+            for layer in 0..=height - 2 {
+                let radius = ((height - 2 - layer) as f32 / 3.1).ceil() as i32;
+                let y = ground_y + height - layer;
                 for dz in -radius..=radius {
                     for dx in -radius..=radius {
-                        if dx.abs() + dz.abs() > radius + 1 {
+                        if dx.abs() + dz.abs() > radius * 2 {
                             continue;
                         }
-
-                        let position = IVec3::new(x + dx, crown_y + dy, z + dz);
+                        let position = IVec3::new(x + dx, y, z + dz);
                         if world.get_block(position) == BlockId::Air {
-                            world.set_block(position, BlockId::Leaves);
+                            world.set_block(position, foliage);
+                        }
+                    }
+                }
+            }
+        }
+        TreeKind::Oak | TreeKind::Birch => {
+            // Broadleaf crowns use overlapping tiers rather than a cube.
+            for dy in -2..=2 {
+                let radius = if dy.abs() == 2 { 1 } else { 2 };
+                for dz in -radius..=radius {
+                    for dx in -radius..=radius {
+                        if dx * dx + dz * dz > radius * radius + 1 {
+                            continue;
+                        }
+                        let position = IVec3::new(
+                            x + dx,
+                            ground_y + height + dy,
+                            z + dz,
+                        );
+                        if world.get_block(position) == BlockId::Air {
+                            world.set_block(position, foliage);
                         }
                     }
                 }
             }
         }
     }
-
-    world.dirty_chunks.clear();
 }
 
-fn terrain_height(x: i32, z: i32, seed: u32) -> i32 {
-    let broad = value_noise(x as f32 * 0.025, z as f32 * 0.025, seed);
-    let detail = value_noise(x as f32 * 0.085, z as f32 * 0.085, seed ^ 0x9E37_79B9);
-    (14.0 + broad * 7.0 + detail * 2.2).round() as i32
-}
+fn generate_forest_floor(world: &mut VoxelWorld, hydro: &HydrologyMap) {
+    let min = -WORLD_RADIUS * CHUNK_SIZE;
+    let max = (WORLD_RADIUS + 1) * CHUNK_SIZE;
 
-fn value_noise(x: f32, z: f32, seed: u32) -> f32 {
-    let x0 = x.floor() as i32;
-    let z0 = z.floor() as i32;
-    let tx = smoothstep(x - x.floor());
-    let tz = smoothstep(z - z.floor());
+    for z in min..max {
+        for x in min..max {
+            if x.abs() < 8 && z.abs() < 8 {
+                continue;
+            }
 
-    let a = hash_signed(x0, z0, seed);
-    let b = hash_signed(x0 + 1, z0, seed);
-    let c = hash_signed(x0, z0 + 1, seed);
-    let d = hash_signed(x0 + 1, z0 + 1, seed);
+            let biome = hydro.biome(x, z);
+            let Some(ground_y) = world.highest_ground_y(x, z) else {
+                continue;
+            };
+            if world.get_block(IVec3::new(x, ground_y, z)) != BlockId::Grass
+                || world.get_block(IVec3::new(x, ground_y + 1, z)) != BlockId::Air
+            {
+                continue;
+            }
 
-    let top = lerp(a, b, tx);
-    let bottom = lerp(c, d, tx);
-    lerp(top, bottom, tz)
-}
+            let patch = noise::fbm(
+                x as f32 * 0.085,
+                z as f32 * 0.085,
+                world.seed ^ 0xF10A_3EED,
+            );
+            let roll = noise::hash01(x, z, world.seed ^ 0xF10A_0001);
+            let flower = match biome {
+                Biome::TemperateForest => forest_flower(patch, roll),
+                Biome::Meadow => meadow_flower(patch, roll),
+                _ => None,
+            };
 
-fn hash_signed(x: i32, z: i32, seed: u32) -> f32 {
-    let mut value = (x as u32)
-        .wrapping_mul(0x8DA6_B343)
-        .wrapping_add((z as u32).wrapping_mul(0xD816_3841))
-        .wrapping_add(seed);
-
-    value = (value ^ (value >> 13)).wrapping_mul(0x85EB_CA6B);
-    value ^= value >> 16;
-    (value as f64 / u32::MAX as f64) as f32 * 2.0 - 1.0
-}
-
-pub(super) fn hash01(x: i32, z: i32, seed: u32) -> f32 {
-    (hash_signed(x, z, seed) + 1.0) * 0.5
-}
-
-#[inline]
-fn smoothstep(value: f32) -> f32 {
-    value * value * (3.0 - 2.0 * value)
-}
-
-#[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{terrain_height, value_noise};
-
-    #[test]
-    fn generation_is_deterministic() {
-        let first = terrain_height(12, -7, 42);
-        let second = terrain_height(12, -7, 42);
-        assert_eq!(first, second);
-
-        let first_noise = value_noise(1.25, -4.5, 99);
-        let second_noise = value_noise(1.25, -4.5, 99);
-        assert_eq!(first_noise, second_noise);
-    }
-
-    #[test]
-    fn terrain_stays_inside_expected_vertical_range() {
-        for z in -64..64 {
-            for x in -64..64 {
-                let height = terrain_height(x, z, 42);
-                assert!((0..48).contains(&height));
+            if let Some(flower) = flower {
+                world.set_block(IVec3::new(x, ground_y + 1, z), flower);
             }
         }
+    }
+}
+
+fn forest_flower(patch: f32, roll: f32) -> Option<BlockId> {
+    // Woodland flowers form patches tied to shade and moisture. The weights
+    // are deliberately uneven: bluebells and wood anemones are floor-covering
+    // spring flowers; foxglove and lily-of-the-valley are less common accents.
+    if patch > 0.20 && roll < 0.31 {
+        Some(BlockId::Bluebell)
+    } else if patch < -0.12 && roll < 0.22 {
+        Some(BlockId::WoodAnemone)
+    } else if patch > -0.05 && patch < 0.22 && roll < 0.08 {
+        Some(BlockId::Primrose)
+    } else if patch < -0.28 && roll < 0.045 {
+        Some(BlockId::WildGarlic)
+    } else if patch > 0.35 && roll < 0.035 {
+        Some(BlockId::Foxglove)
+    } else if patch > -0.15 && patch < 0.10 && roll < 0.025 {
+        Some(BlockId::LilyOfTheValley)
+    } else {
+        None
+    }
+}
+
+fn meadow_flower(patch: f32, roll: f32) -> Option<BlockId> {
+    if patch > 0.25 && roll < 0.10 {
+        Some(BlockId::Daisy)
+    } else if patch < -0.22 && roll < 0.045 {
+        Some(BlockId::Poppy)
+    } else if patch > -0.08 && patch < 0.28 && roll < 0.025 {
+        Some(BlockId::Lavender)
+    } else {
+        None
     }
 }
