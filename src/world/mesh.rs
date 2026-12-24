@@ -471,7 +471,8 @@ impl MeshBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::MeshBuilder;
+    use super::{merge_face_mask, merge_water_top_mask, MeshBuilder};
+    use crate::world::{block::BlockId, chunk::ChunkCoord};
 
     #[test]
     fn builder_emits_two_triangles_for_a_quad() {
@@ -484,6 +485,37 @@ mod tests {
         );
         assert_eq!(builder.positions.len(), 4);
         assert_eq!(builder.indices.len(), 6);
+    }
+
+
+    #[test]
+    fn greedy_meshing_merges_a_coplanar_two_by_two_block_face() {
+        let mut builder = MeshBuilder::default();
+        let mut mask = vec![Some(BlockId::Grass); 4];
+        merge_face_mask(
+            &mut builder,
+            &mut mask,
+            ChunkCoord { x: 0, z: 0 },
+            1,
+            1,
+            0,
+            0,
+            2,
+            2,
+            2,
+        );
+        assert_eq!(builder.positions.len(), 4);
+        assert_eq!(builder.indices.len(), 6);
+    }
+
+    #[test]
+    fn a_full_water_surface_merges_into_one_quad() {
+        let mut builder = MeshBuilder::default();
+        let mut mask = vec![true; 16 * 16];
+        merge_water_top_mask(&mut builder, &mut mask, 24);
+        assert_eq!(builder.positions.len(), 4);
+        assert_eq!(builder.indices.len(), 6);
+        assert!(mask.iter().all(|visible| !visible));
     }
 
     #[test]
