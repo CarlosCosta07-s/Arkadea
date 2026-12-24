@@ -56,7 +56,7 @@ impl ChunkData {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct VoxelWorld {
     pub(crate) chunks: HashMap<ChunkCoord, ChunkData>,
     pub(crate) dirty_chunks: HashSet<ChunkCoord>,
