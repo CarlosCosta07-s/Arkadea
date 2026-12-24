@@ -4,7 +4,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions},
 };
 
-use crate::world::{BlockId, VoxelWorld, WorldReady};
+use crate::world::{BlockId, ChunkFocus, VoxelWorld, WorldReady};
 
 const EYE_HEIGHT: f32 = 1.65;
 const GRAVITY: f32 = 22.0;
@@ -112,10 +112,12 @@ fn move_player(
     world: Res<VoxelWorld>,
     mut player: Query<(&mut Transform, &mut PlayerMotion), With<PlayerCamera>>,
     mut cursor: Single<&mut CursorOptions>,
+    mut focus: ResMut<ChunkFocus>,
 ) {
     let Ok((mut transform, mut motion)) = player.single_mut() else {
         return;
     };
+    focus.0 = Vec2::new(transform.translation.x, transform.translation.z);
 
     if keyboard.just_pressed(KeyCode::Escape) {
         cursor.visible = true;
@@ -229,6 +231,8 @@ fn move_player(
             }
         }
     }
+
+    focus.0 = Vec2::new(transform.translation.x, transform.translation.z);
 }
 
 fn can_occupy(world: &VoxelWorld, eye_position: Vec3) -> bool {
