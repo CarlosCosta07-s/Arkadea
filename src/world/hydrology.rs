@@ -29,9 +29,21 @@ impl HydrologyMap {
                 let world_z = MAP_ORIGIN + z as i32;
                 let index = Self::index(x, z);
 
+                // Domain warping breaks the rounded appearance of plain
+                // fractal noise and creates irregular continental shelves.
+                let warp_x = noise::fbm(
+                    world_x as f32 * 0.0028,
+                    world_z as f32 * 0.0028,
+                    seed ^ 0xD04A_1A01,
+                ) * 24.0;
+                let warp_z = noise::fbm(
+                    world_x as f32 * 0.0028,
+                    world_z as f32 * 0.0028,
+                    seed ^ 0xD04A_1A02,
+                ) * 24.0;
                 let continentalness = noise::fbm(
-                    world_x as f32 * 0.0065,
-                    world_z as f32 * 0.0065,
+                    (world_x as f32 + warp_x) * 0.0065,
+                    (world_z as f32 + warp_z) * 0.0065,
                     seed ^ 0xC017_1A7E,
                 );
                 let erosion = noise::fbm(
@@ -167,9 +179,15 @@ impl HydrologyMap {
                     continue;
                 }
 
-                let temperature = climate_temperature[index];
-                let moisture = climate_moisture[index];
+                // Elevation cools the local climate. This produces natural
+                // treelines and alpine transitions instead of assigning cold
+                // biomes from latitude alone.
                 let altitude = ground[index];
+                let altitude_cooling =
+                    ((altitude - SEA_LEVEL).max(0) as f32 * 0.0085).min(0.42);
+                let temperature =
+                    (climate_temperature[index] - altitude_cooling).clamp(0.0, 1.0);
+                let moisture = climate_moisture[index];
 
                 if altitude >= 65 || (altitude >= 55 && temperature < 0.38) {
                     biomes[index] = Biome::AlpineMeadow;
