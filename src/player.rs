@@ -59,7 +59,7 @@ fn spawn_player_when_ready(
     // Search outward from the world origin for a dry, walkable starting cell.
     // The generated seed is free to place its coastlines and lakes naturally.
     let mut spawn = None;
-    'search: for radius in 0..=56 {
+    'search: for radius in 0_i32..=56 {
         for z in -radius..=radius {
             for x in -radius..=radius {
                 if x.abs().max(z.abs()) != radius {
