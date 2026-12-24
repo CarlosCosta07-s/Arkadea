@@ -179,7 +179,7 @@ fn grow_tree(world: &mut VoxelWorld, x: i32, ground_y: i32, z: i32, kind: TreeKi
         }
         TreeKind::Oak | TreeKind::Birch => {
             // Broadleaf crowns use overlapping tiers rather than a cube.
-            for dy in -2..=2 {
+            for dy in -2_i32..=2 {
                 let radius = if dy.abs() == 2 { 1 } else { 2 };
                 for dz in -radius..=radius {
                     for dx in -radius..=radius {
