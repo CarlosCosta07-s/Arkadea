@@ -244,7 +244,13 @@ fn forest_flower(patch: f32, roll: f32) -> Option<BlockId> {
     // Woodland flowers form patches tied to shade and moisture. The weights
     // are deliberately uneven: bluebells and wood anemones are floor-covering
     // spring flowers; foxglove and lily-of-the-valley are less common accents.
-    if patch > 0.20 && roll < 0.31 {
+    if patch < -0.34 && roll < 0.065 {
+        Some(BlockId::Snowdrop)
+    } else if patch > 0.24 && roll < 0.055 {
+        Some(BlockId::Buttercup)
+    } else if patch < -0.22 && roll < 0.085 {
+        Some(BlockId::Violet)
+    } else if patch > 0.20 && roll < 0.31 {
         Some(BlockId::Bluebell)
     } else if patch < -0.12 && roll < 0.22 {
         Some(BlockId::WoodAnemone)
@@ -256,12 +262,6 @@ fn forest_flower(patch: f32, roll: f32) -> Option<BlockId> {
         Some(BlockId::Foxglove)
     } else if patch > -0.15 && patch < 0.10 && roll < 0.025 {
         Some(BlockId::LilyOfTheValley)
-    } else if patch < -0.22 && roll < 0.085 {
-        Some(BlockId::Violet)
-    } else if patch < -0.34 && roll < 0.065 {
-        Some(BlockId::Snowdrop)
-    } else if patch > 0.24 && roll < 0.055 {
-        Some(BlockId::Buttercup)
     } else {
         None
     }
@@ -276,5 +276,32 @@ fn meadow_flower(patch: f32, roll: f32) -> Option<BlockId> {
         Some(BlockId::Lavender)
     } else {
         None
+    }
+}
+
+
+#[cfg(test)]
+mod flower_tests {
+    use super::{forest_flower, meadow_flower};
+    use crate::world::BlockId;
+
+    #[test]
+    fn woodland_species_are_reachable_in_their_intended_microhabitats() {
+        assert_eq!(forest_flower(-0.5, 0.02), Some(BlockId::Snowdrop));
+        assert_eq!(forest_flower(0.3, 0.03), Some(BlockId::Buttercup));
+        assert_eq!(forest_flower(-0.25, 0.07), Some(BlockId::Violet));
+        assert_eq!(forest_flower(0.3, 0.20), Some(BlockId::Bluebell));
+        assert_eq!(forest_flower(-0.2, 0.15), Some(BlockId::WoodAnemone));
+        assert_eq!(forest_flower(0.0, 0.04), Some(BlockId::Primrose));
+        assert_eq!(forest_flower(-0.4, 0.04), Some(BlockId::WildGarlic));
+        assert_eq!(forest_flower(0.4, 0.03), Some(BlockId::Foxglove));
+        assert_eq!(forest_flower(0.0, 0.02), Some(BlockId::LilyOfTheValley));
+    }
+
+    #[test]
+    fn meadow_species_remain_separate_from_woodland_species() {
+        assert_eq!(meadow_flower(0.4, 0.05), Some(BlockId::Daisy));
+        assert_eq!(meadow_flower(-0.4, 0.02), Some(BlockId::Poppy));
+        assert_eq!(meadow_flower(0.0, 0.02), Some(BlockId::Lavender));
     }
 }
