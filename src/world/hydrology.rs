@@ -1,7 +1,7 @@
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, VecDeque},
-  };
+};
 
 use super::{biome::Biome, noise};
 
@@ -45,7 +45,7 @@ impl HydrologyMap {
                     seed ^ 0xA11C_E123,
                 );
                 let ridge = (1.0 - ridge_source.abs()).powf(2.4);
-                let uplift = continentalness.max(0.0) * ridge * 56.0;
+                let uplift = continentalness.max(0.0) * ridge * 90.0;
                 let elevation = SEA_LEVEL as f32
                     + continentalness * 31.0
                     + erosion * 4.5
@@ -101,7 +101,7 @@ impl HydrologyMap {
         // Carve streams from the D8 drainage network. The accumulation value
         // controls channel depth and width; the seed controls the landscape,
         // never the order in which cells are visited.
-        let river_threshold = 38_u32;
+        let river_threshold = 100_u32;
         let mut river_cells = vec![false; area];
         for index in 0..area {
             river_cells[index] = accumulation[index] >= river_threshold
@@ -173,7 +173,7 @@ impl HydrologyMap {
                 } else if is_near_ocean(&raw, x, z) {
                     biomes[index] = Biome::Beach;
                 } else if temperature < 0.22 {
-                    biomes[index] = Biome::AlpineMeadow;
+                    biomes[index] = Biome::Tundra;
                 } else if moisture > -0.04 && temperature > 0.28 {
                     biomes[index] = Biome::TemperateForest;
                 } else {
