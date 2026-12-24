@@ -8,6 +8,9 @@ use bevy::prelude::*;
 pub use block::BlockId;
 pub use chunk::{ChunkCoord, VoxelWorld, CHUNK_HEIGHT, CHUNK_SIZE};
 
+#[derive(SystemSet, Debug, Clone, Copy, Eq, Hash, PartialEq)]
+pub struct WorldStartupSet;
+
 #[derive(Component)]
 struct ChunkEntity(ChunkCoord);
 
@@ -16,7 +19,7 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VoxelWorld>()
-            .add_systems(Startup, setup_world)
+            .add_systems(Startup, setup_world.in_set(WorldStartupSet))
             .add_systems(Update, rebuild_dirty_chunks);
     }
 }
