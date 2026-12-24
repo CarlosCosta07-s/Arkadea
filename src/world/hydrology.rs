@@ -83,6 +83,11 @@ impl HydrologyMap {
             }
         }
 
+        // Add seed-driven glacial/tectonic basins where this height field has
+        // suitable inland elevations. These are broad, coherent lake bowls,
+        // not random water splashes. The basin centers are deterministic.
+        add_basin_lakes(&raw, &mut ground, &mut water_surface, seed);
+
         // Depressions that collect enough area become actual inland lakes.
         let lake_candidates: Vec<bool> = (0..area)
             .map(|i| {
@@ -353,6 +358,92 @@ fn mark_lakes(
     }
 }
 
+fn add_basin_lakes(
+    raw: &[i16],
+    ground: &mut [i16],
+    water_surface: &mut [i16],
+    seed: u32,
+) {
+    const GRID: i32 = 64;
+    let half_map = MAP_SIZE as i32 / 2;
+    let min_cell = (-half_map).div_euclid(GRID) - 1;
+    let max_cell = (half_map - 1).div_euclid(GRID) + 1;
+
+    for grid_z in min_cell..=max_cell {
+        for grid_x in min_cell..=max_cell {
+            if noise::hash01(grid_x, grid_z, seed ^ 0x1A6E_5EED) > 0.42 {
+                continue;
+            }
+
+            let center_x = grid_x * GRID
+                + (noise::hash01(grid_x, grid_z, seed ^ 0x1A6E_0001) * GRID as f32) as i32;
+            let center_z = grid_z * GRID
+                + (noise::hash01(grid_x, grid_z, seed ^ 0x1A6E_0002) * GRID as f32) as i32;
+
+            let local_x = center_x - MAP_ORIGIN;
+            let local_z = center_z - MAP_ORIGIN;
+            if local_x < 2
+                || local_z < 2
+                || local_x >= MAP_SIZE as i32 - 2
+                || local_z >= MAP_SIZE as i32 - 2
+            {
+                continue;
+            }
+
+            let center_index = SelfIndex::index(local_x as usize, local_z as usize);
+            let center_elevation = raw[center_index];
+            if !(SEA_LEVEL + 4..=SEA_LEVEL + 34).contains(&center_elevation) {
+                continue;
+            }
+
+            let radius_x = 6.0
+                + noise::hash01(grid_x, grid_z, seed ^ 0x1A6E_0003) * 4.0;
+            let radius_z = 5.0
+                + noise::hash01(grid_x, grid_z, seed ^ 0x1A6E_0004) * 4.0;
+            let water_level = center_elevation - 1;
+
+            let start_x = (center_x - radius_x.ceil() as i32 - 1).max(MAP_ORIGIN);
+            let end_x = (center_x + radius_x.ceil() as i32 + 1)
+                .min(MAP_ORIGIN + MAP_SIZE as i32 - 1);
+            let start_z = (center_z - radius_z.ceil() as i32 - 1).max(MAP_ORIGIN);
+            let end_z = (center_z + radius_z.ceil() as i32 + 1)
+                .min(MAP_ORIGIN + MAP_SIZE as i32 - 1);
+
+            for z in start_z..=end_z {
+                for x in start_x..=end_x {
+                    let dx = (x - center_x) as f32 / radius_x;
+                    let dz = (z - center_z) as f32 / radius_z;
+                    let distance = dx * dx + dz * dz;
+                    if distance > 1.0 {
+                        continue;
+                    }
+
+                    let index = SelfIndex::index(
+                        (x - MAP_ORIGIN) as usize,
+                        (z - MAP_ORIGIN) as usize,
+                    );
+                    if raw[index] <= SEA_LEVEL || water_surface[index] == SEA_LEVEL {
+                        continue;
+                    }
+
+                    let depth = (1.5 + (1.0 - distance) * 4.0).round() as i16;
+                    ground[index] = ground[index].min(water_level - depth);
+                    water_surface[index] = water_surface[index].max(water_level);
+                }
+            }
+        }
+    }
+}
+
+struct SelfIndex;
+
+impl SelfIndex {
+    #[inline]
+    fn index(x: usize, z: usize) -> usize {
+        z * MAP_SIZE + x
+    }
+}
+
 fn is_near_ocean(raw: &[i16], x: usize, z: usize) -> bool {
     for dz in -3_i32..=3 {
         for dx in -3_i32..=3 {
@@ -404,5 +495,12 @@ mod tests {
         }
         assert!(has_ocean);
         assert!(has_land);
+
+        let has_lake = (MAP_ORIGIN..MAP_ORIGIN + MAP_SIZE as i32)
+            .any(|z| {
+                (MAP_ORIGIN..MAP_ORIGIN + MAP_SIZE as i32)
+                    .any(|x| map.biome(x, z) == super::Biome::Lake)
+            });
+        assert!(has_lake, "the fixed reference seed should produce at least one inland lake");
     }
 }
