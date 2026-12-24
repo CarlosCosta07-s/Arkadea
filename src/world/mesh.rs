@@ -474,7 +474,7 @@ impl MeshBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_face_mask, merge_water_top_mask, MeshBuilder};
+    use super::{merge_face_mask, merge_water_top_mask, neighbor_block, MeshBuilder};
     use crate::world::{
         block::BlockId,
         chunk::{ChunkCoord, ChunkData},
