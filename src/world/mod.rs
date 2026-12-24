@@ -265,7 +265,7 @@ fn poll_dirty_chunk_meshes(
     for result in completed {
         for (chunk, mesh_handle) in &terrain_entities {
             if chunk.0 == result.coord {
-                if let Some(mesh_asset) = meshes.get_mut(&mesh_handle.0) {
+                if let Some(mut mesh_asset) = meshes.get_mut(&mesh_handle.0) {
                     *mesh_asset = result.terrain;
                 }
                 break;
@@ -274,7 +274,7 @@ fn poll_dirty_chunk_meshes(
 
         for (chunk, mesh_handle) in &water_entities {
             if chunk.0 == result.coord {
-                if let Some(mesh_asset) = meshes.get_mut(&mesh_handle.0) {
+                if let Some(mut mesh_asset) = meshes.get_mut(&mesh_handle.0) {
                     *mesh_asset = result.water;
                 }
                 break;
