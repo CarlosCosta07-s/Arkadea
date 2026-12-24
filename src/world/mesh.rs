@@ -101,7 +101,7 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
                 }
 
                 for (direction, corners, normal, _) in WATER_FACES {
-                    let neighbor = world.get_block(world_position + direction);
+                    let neighbor = world.get_block(world_position + IVec3::new(direction[0], direction[1], direction[2]));
                     if neighbor.is_water() || neighbor.is_solid() {
                         continue;
                     }
