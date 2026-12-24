@@ -14,7 +14,7 @@ fn spawn_hud(mut commands: Commands) {
             "ARKADEA  /  FIRST LAND\n\n             WASD  Move     Mouse  Look\n             Space  Jump    Shift  Sprint\n             LMB  Remove    RMB  Place\n             1 Grass   2 Dirt   3 Stone\n             4 Sand    5 Wood\n\n             Middle mouse to capture  |  Esc to release",
         ),
         TextFont {
-            font_size: 15.0,
+            font_size: bevy::text::FontSize::Px(15.0),
             ..default()
         },
         TextColor(Color::srgb(0.94, 0.97, 1.0)),
