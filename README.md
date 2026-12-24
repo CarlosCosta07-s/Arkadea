@@ -47,7 +47,7 @@ For an optimized build:
 | Left mouse button | Remove the targeted block |
 | Right mouse button | Place the selected block |
 | 1–5 | Select grass, dirt, stone, sand, or wood |
-| Click | Capture the mouse |
+| Middle mouse button | Capture the mouse |
 | Escape | Release the mouse |
 
 ## Architecture
