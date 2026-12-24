@@ -22,7 +22,7 @@ The current prototype contains:
 - Greedy chunk meshing that fuses adjacent coplanar faces of the same block type.
 - Separate translucent water meshes and batched crossed flower geometry.
 - Background world generation with at most eight initial chunk-mesh jobs in flight, scheduled by distance from the spawn/player focus and uploaded at most four per frame.
-- Asynchronous dirty-chunk remeshing prioritized by player distance, with coalesced edits, an eight-job in-flight limit, and per-chunk version checks that discard stale results.
+- Asynchronous dirty-chunk remeshing prioritized by player distance, with coalesced edits, eight-job limits, compact snapshots of edited chunks plus their cardinal neighbors, and per-chunk version checks that discard stale results.
 - Runtime mesh-build metrics for completed initial/dirty jobs, average and peak build time, and discarded stale results.
 - First-person movement, jumping, sprinting, block selection, and voxel editing.
 
