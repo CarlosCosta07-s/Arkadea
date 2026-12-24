@@ -88,6 +88,33 @@ pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
 pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
     let mut builder = MeshBuilder::default();
 
+    // Greedily merge exposed horizontal water surfaces. Oceans commonly cover
+    // most of a chunk at one height, so this turns hundreds of tiny quads into
+    // a handful of large surfaces.
+    let mut top_mask = vec![false; (CHUNK_SIZE * CHUNK_SIZE) as usize];
+    for y in 0..CHUNK_HEIGHT {
+        top_mask.fill(false);
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                let position = IVec3::new(
+                    coord.x * CHUNK_SIZE + x,
+                    y,
+                    coord.z * CHUNK_SIZE + z,
+                );
+                if world.get_block(position).is_water()
+                    && !world.get_block(position + IVec3::Y).is_water()
+                    && !world.get_block(position + IVec3::Y).is_solid()
+                {
+                    top_mask[(z * CHUNK_SIZE + x) as usize] = true;
+                }
+            }
+        }
+        merge_water_top_mask(&mut builder, &mut top_mask, y);
+    }
+
+    // Vertical banks remain individual quads for now. They are a smaller
+    // fraction of water geometry and will be merged with material-aware masks
+    // once water level/flow metadata is introduced.
     for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
@@ -101,24 +128,21 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
                 }
 
                 for (direction, corners, normal, _) in WATER_FACES {
-                    let neighbor = world.get_block(world_position + IVec3::new(direction[0], direction[1], direction[2]));
+                    if direction[1] != 0 {
+                        continue;
+                    }
+                    let neighbor = world.get_block(
+                        world_position + IVec3::new(direction[0], direction[1], direction[2]),
+                    );
                     if neighbor.is_water() || neighbor.is_solid() {
                         continue;
                     }
 
-                    // The bottom face never contributes to the visible water
-                    // surface and can safely be omitted.
-                    if normal[1] < 0.0 {
-                        continue;
-                    }
-
-                    let positions = corners.map(|corner| {
-                        [
-                            x as f32 + corner[0],
-                            y as f32 + corner[1],
-                            z as f32 + corner[2],
-                        ]
-                    });
+                    let positions = corners.map(|corner| [
+                        x as f32 + corner[0],
+                        y as f32 + corner[1],
+                        z as f32 + corner[2],
+                    ]);
                     builder.quad(positions, normal, [0.78, 0.91, 1.0, 0.78], false);
                 }
             }
@@ -126,6 +150,60 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
     }
 
     builder.finish()
+}
+
+fn merge_water_top_mask(builder: &mut MeshBuilder, mask: &mut [bool], y: i32) {
+    let size = CHUNK_SIZE as usize;
+    for z in 0..size {
+        let mut x = 0;
+        while x < size {
+            let index = z * size + x;
+            if !mask[index] {
+                x += 1;
+                continue;
+            }
+
+            let mut width = 1;
+            while x + width < size && mask[index + width] {
+                width += 1;
+            }
+
+            let mut depth = 1;
+            'depth: while z + depth < size {
+                for offset in 0..width {
+                    if !mask[(z + depth) * size + x + offset] {
+                        break 'depth;
+                    }
+                }
+                depth += 1;
+            }
+
+            for row in 0..depth {
+                for column in 0..width {
+                    mask[(z + row) * size + x + column] = false;
+                }
+            }
+
+            let x0 = x as f32;
+            let z0 = z as f32;
+            let x1 = (x + width) as f32;
+            let z1 = (z + depth) as f32;
+            let top = y as f32 + 1.0;
+            builder.quad(
+                [
+                    [x0, top, z0],
+                    [x0, top, z1],
+                    [x1, top, z1],
+                    [x1, top, z0],
+                ],
+                [0.0, 1.0, 0.0],
+                [0.78, 0.91, 1.0, 0.78],
+                false,
+            );
+
+            x += width;
+        }
+    }
 }
 
 const WATER_FACES: [([i32; 3], [[f32; 3]; 4], [f32; 3], f32); 6] = [
