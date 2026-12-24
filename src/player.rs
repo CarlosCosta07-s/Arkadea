@@ -45,10 +45,10 @@ impl Plugin for PlayerPlugin {
 }
 
 fn spawn_player(mut commands: Commands, world: Res<VoxelWorld>) {
-    let ground = world.highest_ground_y(0, 8).unwrap_or(12) as f32;
+    let ground = world.highest_ground_y(0, 0).unwrap_or(12) as f32;
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, ground + 1.0 + EYE_HEIGHT, 8.0),
+        Transform::from_xyz(0.0, ground + 1.0 + EYE_HEIGHT, 0.0),
         PlayerCamera,
         PlayerMotion {
             yaw: 0.0,
