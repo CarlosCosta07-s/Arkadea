@@ -17,7 +17,7 @@ The current prototype contains:
 - Seeded inland lake basins in suitable terrain.
 - Ocean, beach, river, lake, meadow, temperate forest, mountain, alpine meadow, and tundra classifications.
 - Oak, birch, and pine tree silhouettes.
-- Temperate woodland flowers: bluebells, wood anemones, primroses, wild garlic, foxgloves, and lily-of-the-valley.
+- Temperate woodland flowers: bluebells, wood anemones, primroses, wild garlic, foxgloves, lily-of-the-valley, violets, snowdrops, and buttercups.
 - Meadow flowers: daisies, poppies, and lavender.
 - Greedy chunk meshing that fuses adjacent coplanar faces of the same block type.
 - Separate translucent water meshes and batched crossed flower geometry.
