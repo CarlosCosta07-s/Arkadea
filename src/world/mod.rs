@@ -6,7 +6,7 @@ mod hydrology;
 mod mesh;
 mod noise;
 
-use std::sync::Arc;
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use bevy::{
     prelude::*,
@@ -18,6 +18,7 @@ pub use block::BlockId;
 pub use chunk::{ChunkCoord, VoxelWorld, CHUNK_HEIGHT, CHUNK_SIZE};
 
 const MAX_CHUNK_UPLOADS_PER_FRAME: usize = 4;
+const MAX_DIRTY_CHUNK_BUILDS_IN_FLIGHT: usize = 8;
 
 #[derive(Component)]
 struct ChunkEntity(ChunkCoord);
@@ -31,6 +32,28 @@ struct WorldGenerationTask(Option<Task<VoxelWorld>>);
 #[derive(Resource, Default)]
 struct PendingChunkMeshes {
     tasks: Vec<Task<ChunkMeshes>>,
+}
+
+#[derive(Resource, Default)]
+struct ChunkMeshVersions(HashMap<ChunkCoord, u64>);
+
+impl ChunkMeshVersions {
+    fn bump(&mut self, coord: ChunkCoord) -> u64 {
+        let version = self.0.entry(coord).or_default();
+        *version = version.saturating_add(1);
+        *version
+    }
+
+    fn is_current(&self, coord: ChunkCoord, version: u64) -> bool {
+        self.0.get(&coord).copied().unwrap_or_default() == version
+    }
+}
+
+#[derive(Resource, Default)]
+struct DirtyChunkRebuilds {
+    tasks: Vec<Task<DirtyChunkMeshes>>,
+    in_flight: HashSet<ChunkCoord>,
+    queued: HashSet<ChunkCoord>,
 }
 
 #[derive(Resource, Clone)]
@@ -48,6 +71,13 @@ struct ChunkMeshes {
     water: Mesh,
 }
 
+struct DirtyChunkMeshes {
+    coord: ChunkCoord,
+    version: u64,
+    terrain: Mesh,
+    water: Mesh,
+}
+
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
@@ -56,12 +86,15 @@ impl Plugin for WorldPlugin {
             .init_resource::<WorldReady>()
             .init_resource::<WorldGenerationTask>()
             .init_resource::<PendingChunkMeshes>()
+            .init_resource::<ChunkMeshVersions>()
+            .init_resource::<DirtyChunkRebuilds>()
             .add_systems(Startup, start_world_generation)
             .add_systems(
                 Update,
                 (
                     poll_world_generation,
                     poll_chunk_meshes,
+                    poll_dirty_chunk_meshes,
                     rebuild_dirty_chunks,
                 )
                     .chain(),
@@ -196,37 +229,120 @@ fn poll_chunk_meshes(
     }
 }
 
-fn rebuild_dirty_chunks(
-    mut world: ResMut<VoxelWorld>,
+fn poll_dirty_chunk_meshes(
+    mut pending: ResMut<DirtyChunkRebuilds>,
+    versions: Res<ChunkMeshVersions>,
+    world: Res<VoxelWorld>,
     mut meshes: ResMut<Assets<Mesh>>,
     terrain_entities: Query<(&ChunkEntity, &Mesh3d)>,
     water_entities: Query<(&WaterChunkEntity, &Mesh3d)>,
 ) {
-    if world.dirty_chunks.is_empty() {
+    let mut completed = Vec::new();
+    let mut index = 0;
+
+    while index < pending.tasks.len() {
+        let result = future::block_on(future::poll_once(&mut pending.tasks[index]));
+        let Some(result) = result else {
+            index += 1;
+            continue;
+        };
+
+        pending.tasks.swap_remove(index);
+        pending.in_flight.remove(&result.coord);
+
+        // Never publish an older mesh if another edit happened while this
+        // worker was running. The dirty set is also checked because edits may
+        // be waiting to have their version incremented in the next system.
+        if versions.is_current(result.coord, result.version)
+            && !world.dirty_chunks.contains(&result.coord)
+        {
+            completed.push(result);
+        } else {
+            pending.queued.insert(result.coord);
+        }
+    }
+
+    for result in completed {
+        for (chunk, mesh_handle) in &terrain_entities {
+            if chunk.0 == result.coord {
+                if let Some(mesh_asset) = meshes.get_mut(&mesh_handle.0) {
+                    *mesh_asset = result.terrain;
+                }
+                break;
+            }
+        }
+
+        for (chunk, mesh_handle) in &water_entities {
+            if chunk.0 == result.coord {
+                if let Some(mesh_asset) = meshes.get_mut(&mesh_handle.0) {
+                    *mesh_asset = result.water;
+                }
+                break;
+            }
+        }
+    }
+}
+
+fn rebuild_dirty_chunks(
+    mut world: ResMut<VoxelWorld>,
+    mut versions: ResMut<ChunkMeshVersions>,
+    mut pending: ResMut<DirtyChunkRebuilds>,
+) {
+    // Coalesce multiple edits to the same chunk into one latest-version job.
+    let dirty = std::mem::take(&mut world.dirty_chunks);
+    for coord in dirty {
+        versions.bump(coord);
+        pending.queued.insert(coord);
+    }
+
+    let available = MAX_DIRTY_CHUNK_BUILDS_IN_FLIGHT
+        .saturating_sub(pending.in_flight.len());
+    if available == 0 || pending.queued.is_empty() {
         return;
     }
 
-    let dirty = std::mem::take(&mut world.dirty_chunks);
+    let mut coordinates: Vec<_> = pending.queued.iter().copied().collect();
+    coordinates.sort_by_key(|coord| (coord.z, coord.x));
+    coordinates.truncate(available);
 
-    for coord in dirty {
-        if let Some((_, mesh_handle)) = terrain_entities
-            .iter()
-            .find(|(chunk, _)| chunk.0 == coord)
-        {
-            let updated_mesh = mesh::build_chunk_mesh(&world, coord);
-            if let Some(mesh_asset) = meshes.get_mut(&mesh_handle.0) {
-                *mesh_asset = updated_mesh;
-            }
+    // One immutable snapshot is shared by this batch of background jobs.
+    let snapshot = Arc::new(world.clone());
+    let pool = AsyncComputeTaskPool::get();
+
+    for coord in coordinates {
+        pending.queued.remove(&coord);
+        if !snapshot.chunks.contains_key(&coord) {
+            continue;
         }
 
-        if let Some((_, mesh_handle)) = water_entities
-            .iter()
-            .find(|(chunk, _)| chunk.0 == coord)
-        {
-            let updated_mesh = mesh::build_water_mesh(&world, coord);
-            if let Some(mesh_asset) = meshes.get_mut(&mesh_handle.0) {
-                *mesh_asset = updated_mesh;
+        let version = versions.0.get(&coord).copied().unwrap_or_default();
+        let worker_snapshot = Arc::clone(&snapshot);
+        pending.in_flight.insert(coord);
+        pending.tasks.push(pool.spawn(async move {
+            DirtyChunkMeshes {
+                coord,
+                version,
+                terrain: mesh::build_chunk_mesh(&worker_snapshot, coord),
+                water: mesh::build_water_mesh(&worker_snapshot, coord),
             }
-        }
+        }));
+    }
+}
+
+#[cfg(test)]
+mod mesh_version_tests {
+    use super::ChunkMeshVersions;
+    use crate::world::ChunkCoord;
+
+    #[test]
+    fn newer_chunk_versions_invalidate_old_mesh_results() {
+        let coord = ChunkCoord { x: -2, z: 3 };
+        let mut versions = ChunkMeshVersions::default();
+
+        let first = versions.bump(coord);
+        let second = versions.bump(coord);
+
+        assert!(versions.is_current(coord, second));
+        assert!(!versions.is_current(coord, first));
     }
 }
