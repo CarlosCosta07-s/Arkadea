@@ -1,40 +1,44 @@
 # Arkadea
 
-**Arkadea** is an original voxel sandbox project written in Rust. Its first milestone is a small, playable desktop world focused on exploration and creative building.
+Arkadea is an original voxel sandbox written in Rust. The project is being built around exploration, creative construction, and a procedural world whose geography feels coherent before fantasy elements are introduced.
 
-The project takes inspiration from the broad voxel-sandbox genre. Its setting, code, visual identity, progression systems, and future content are being developed as original work.
+Its visual identity, setting, code, content, and progression are original. The game draws inspiration from the broad voxel-sandbox genre without copying another game's assets or presentation.
 
-## Current prototype
+## Current development build
 
-The first playable slice is intentionally small and measurable:
+The current prototype contains:
 
-- A deterministic, seed-based terrain generator.
-- A 5 × 5 region of 16 × 16 voxel chunks.
-- Grass, dirt, stone, sand, wood, and leaf blocks.
-- Procedural hills and simple tree clusters.
-- One mesh per chunk, with faces hidden whenever they touch another solid voxel.
-- First-person movement, jumping, and sprinting.
-- A five-slot block palette.
-- Block removal and placement with the mouse.
-- Dirty-chunk mesh rebuilding after edits.
+- Bevy 0.20.1, pinned in `Cargo.toml`.
+- A deterministic 256 × 256 geographic height/climate field.
+- A 9 × 9 starting region of 16 × 16 voxel chunks.
+- 96 vertical voxel levels per chunk.
+- Continental-scale elevation noise, erosion detail, mountain uplift, and a fixed sea level.
+- A Priority-Flood drainage pass and flow accumulation for river corridors.
+- Seeded inland lake basins in suitable terrain.
+- Ocean, beach, river, lake, meadow, temperate forest, mountain, alpine meadow, and tundra classifications.
+- Oak, birch, and pine tree silhouettes.
+- Temperate woodland flowers: bluebells, wood anemones, primroses, wild garlic, foxgloves, and lily-of-the-valley.
+- Meadow flowers: daisies, poppies, and lavender.
+- Greedy chunk meshing that fuses adjacent coplanar faces of the same block type.
+- Separate translucent water meshes and batched crossed flower geometry.
+- Background world generation and parallel chunk-mesh jobs, with a bounded mesh-upload budget per frame.
+- First-person movement, jumping, sprinting, block selection, and voxel editing.
 
-This is a development prototype, not a feature-complete sandbox. The initial world is bounded; chunk streaming, inventory, crafting, saving/loading, weather, water, additional biomes, and mobile controls are not implemented yet.
+This is an active prototype, not a finished or yet performance-certified game. The starting region is bounded. Infinite chunk streaming, caves, a full fluid simulation, inventory, crafting, saving/loading, multiplayer, and platform ports are still future work.
 
-## Requirements
+## Build and run
 
-- A current stable Rust toolchain.
-- Cargo.
-- A graphics driver supported by Bevy.
+Requirements: a current stable Rust toolchain, Cargo, and a graphics driver supported by Bevy.
 
-Bevy 0.20.1 is pinned in Cargo.toml so the project does not silently move to a breaking engine release.
+```bash
+cargo run
+```
 
-## Run
+Optimized build:
 
-    cargo run
-
-For an optimized build:
-
-    cargo run --release
+```bash
+cargo run --release
+```
 
 ## Controls
 
@@ -44,7 +48,7 @@ For an optimized build:
 | Mouse | Look around |
 | Space | Jump |
 | Left Shift | Sprint |
-| Left mouse button | Remove the targeted block |
+| Left mouse button | Remove the targeted solid block |
 | Right mouse button | Place the selected block |
 | 1–5 | Select grass, dirt, stone, sand, or wood |
 | Middle mouse button | Capture the mouse |
@@ -52,35 +56,41 @@ For an optimized build:
 
 ## Architecture
 
-    src/
-      main.rs              Application setup
-      player.rs            First-person controller and block interaction
-      ui.rs                In-game HUD
-      world/
-        mod.rs             World plugin and chunk entity lifecycle
-        block.rs           Block identifiers and material colors
-        chunk.rs           Chunk storage and world access
-        generation.rs      Deterministic terrain and tree generation
-        mesh.rs             Visible-face chunk meshing
+```text
+src/
+  main.rs
+  player.rs
+  ui.rs
+  world/
+    biome.rs
+    block.rs
+    chunk.rs
+    generation.rs
+    hydrology.rs
+    mesh.rs
+    noise.rs
+```
 
-World data is stored separately from render meshes. That boundary is deliberate: future work can replace the baseline mesher with greedy meshing, add asynchronous chunk generation, and persist voxel data without rewriting the player controller.
+Voxel data is independent from render meshes. The geographic map is also independent from chunk storage, so chunk boundaries do not change the shape of rivers, coastlines, or biome regions. Read [World Generation](docs/WORLD_GENERATION.md) for the current terrain pipeline and its limitations.
 
-## Development roadmap
+## Rendering and performance direction
 
-1. **Foundation** — stable build, reliable movement, voxel editing, and profiling.
-2. **World systems** — greedy meshing, chunk streaming, biomes, water, caves, and deterministic points of interest.
-3. **Creative systems** — inventory, hotbar customization, building tools, undo, and blueprints.
-4. **Survival systems** — resources, crafting, farming, needs, and world events.
-5. **Persistence** — versioned world format, autosaves, recovery, and settings.
-6. **Polish** — sound, particles, accessibility, graphics options, and performance presets.
-7. **Expansion** — modding interfaces, multiplayer research, and additional platforms after the desktop core is stable.
+The current renderer uses a custom greedy mesher, cross-batched flower geometry, a separate water pass, immutable world snapshots for worker tasks, and staged uploads. These are original implementations of general ideas explored in high-performance voxel renderers and chunk-generation mods.
 
-## Project direction
+They are not yet a claim of parity with specialized GPU renderers. The next performance work is profiling, visible-chunk culling, mesh reuse, asynchronous dirty-chunk rebuilds, and distance-based levels of detail.
 
-Arkadea is being designed around three production pillars:
+## Roadmap
 
-- **Creation first:** building should be immediate, responsive, and satisfying.
-- **A world worth exploring:** generation should produce readable terrain, distinct regions, and memorable places.
-- **A dependable foundation:** world data, rendering, simulation, and persistence should remain separate systems.
+1. Validate the current build on desktop hardware and add correctness tests for meshing, rivers, lakes, and chunk boundaries.
+2. Profile CPU time, GPU time, memory, and mesh size on representative worlds.
+3. Add chunk streaming, frustum/distance culling, and LOD.
+4. Improve terrain erosion, watershed outlets, coast transitions, forest structure, and seasonal vegetation.
+5. Add caves, soil layers, resource distribution, and richer real-world biomes.
+6. Add inventory, crafting, building tools, and versioned world persistence.
+7. Introduce the fantasy geography layer—floating islands and impossible formations—only after the real-world baseline is stable.
 
-The short-term goal is not to accumulate features. It is to make the core loop—explore, collect, build, and reshape—reliable before expanding its scope.
+## Production pillars
+
+- **Creation first:** building should be immediate and reliable.
+- **Exploration with geography:** coastlines, rivers, mountain ranges, and biome transitions should read as parts of one world.
+- **A dependable foundation:** simulation data, rendering, generation, and persistence remain separate systems.
