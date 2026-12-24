@@ -45,7 +45,7 @@ impl HydrologyMap {
                     seed ^ 0xA11C_E123,
                 );
                 let ridge = (1.0 - ridge_source.abs()).powf(2.4);
-                let uplift = continentalness.max(-0.05).max(0.0) * ridge * 30.0;
+                let uplift = continentalness.max(0.0) * ridge * 56.0;
                 let elevation = SEA_LEVEL as f32
                     + continentalness * 31.0
                     + erosion * 4.5
