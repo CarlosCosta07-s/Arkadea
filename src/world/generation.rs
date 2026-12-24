@@ -241,27 +241,26 @@ fn generate_forest_floor(world: &mut VoxelWorld, hydro: &HydrologyMap) {
 }
 
 fn forest_flower(patch: f32, roll: f32) -> Option<BlockId> {
-    // Woodland flowers form patches tied to shade and moisture. The weights
-    // are deliberately uneven: bluebells and wood anemones are floor-covering
-    // spring flowers; foxglove and lily-of-the-valley are less common accents.
-    if patch < -0.34 && roll < 0.065 {
+    // Flower species occupy distinct moisture/light niches. Roll bands avoid
+    // broad rules shadowing rarer woodland species later in the chain.
+    if patch < -0.34 && roll < 0.035 {
         Some(BlockId::Snowdrop)
+    } else if patch < -0.28 && (0.035..0.075).contains(&roll) {
+        Some(BlockId::WildGarlic)
+    } else if patch < -0.22 && (0.075..0.13).contains(&roll) {
+        Some(BlockId::Violet)
+    } else if patch < -0.12 && (0.13..0.34).contains(&roll) {
+        Some(BlockId::WoodAnemone)
     } else if patch > 0.24 && roll < 0.055 {
         Some(BlockId::Buttercup)
-    } else if patch < -0.22 && roll < 0.085 {
-        Some(BlockId::Violet)
-    } else if patch > 0.20 && roll < 0.31 {
-        Some(BlockId::Bluebell)
-    } else if patch < -0.12 && roll < 0.22 {
-        Some(BlockId::WoodAnemone)
-    } else if patch > -0.05 && patch < 0.22 && roll < 0.08 {
-        Some(BlockId::Primrose)
-    } else if patch < -0.28 && roll < 0.045 {
-        Some(BlockId::WildGarlic)
-    } else if patch > 0.35 && roll < 0.035 {
+    } else if patch > 0.35 && (0.055..0.10).contains(&roll) {
         Some(BlockId::Foxglove)
-    } else if patch > -0.15 && patch < 0.10 && roll < 0.025 {
+    } else if patch > 0.20 && (0.10..0.40).contains(&roll) {
+        Some(BlockId::Bluebell)
+    } else if patch > -0.15 && patch < 0.10 && (0.075..0.13).contains(&roll) {
         Some(BlockId::LilyOfTheValley)
+    } else if patch > -0.05 && patch < 0.22 && (0.13..0.23).contains(&roll) {
+        Some(BlockId::Primrose)
     } else {
         None
     }
@@ -288,14 +287,14 @@ mod flower_tests {
     #[test]
     fn woodland_species_are_reachable_in_their_intended_microhabitats() {
         assert_eq!(forest_flower(-0.5, 0.02), Some(BlockId::Snowdrop));
+        assert_eq!(forest_flower(-0.4, 0.05), Some(BlockId::WildGarlic));
+        assert_eq!(forest_flower(-0.25, 0.09), Some(BlockId::Violet));
+        assert_eq!(forest_flower(-0.2, 0.20), Some(BlockId::WoodAnemone));
         assert_eq!(forest_flower(0.3, 0.03), Some(BlockId::Buttercup));
-        assert_eq!(forest_flower(-0.25, 0.07), Some(BlockId::Violet));
+        assert_eq!(forest_flower(0.4, 0.07), Some(BlockId::Foxglove));
         assert_eq!(forest_flower(0.3, 0.20), Some(BlockId::Bluebell));
-        assert_eq!(forest_flower(-0.2, 0.15), Some(BlockId::WoodAnemone));
-        assert_eq!(forest_flower(0.0, 0.04), Some(BlockId::Primrose));
-        assert_eq!(forest_flower(-0.4, 0.04), Some(BlockId::WildGarlic));
-        assert_eq!(forest_flower(0.4, 0.03), Some(BlockId::Foxglove));
-        assert_eq!(forest_flower(0.0, 0.02), Some(BlockId::LilyOfTheValley));
+        assert_eq!(forest_flower(0.0, 0.10), Some(BlockId::LilyOfTheValley));
+        assert_eq!(forest_flower(0.0, 0.16), Some(BlockId::Primrose));
     }
 
     #[test]
