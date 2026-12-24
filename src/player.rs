@@ -110,10 +110,12 @@ fn move_player(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
     world: Res<VoxelWorld>,
-    mut player: Single<(&mut Transform, &mut PlayerMotion), With<PlayerCamera>>,
+    mut player: Query<(&mut Transform, &mut PlayerMotion), With<PlayerCamera>>,
     mut cursor: Single<&mut CursorOptions>,
 ) {
-    let (mut transform, mut motion) = player.into_inner();
+    let Ok((mut transform, mut motion)) = player.single_mut() else {
+        return;
+    };
 
     if keyboard.just_pressed(KeyCode::Escape) {
         cursor.visible = true;
@@ -276,7 +278,7 @@ fn interact_with_world(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     cursor: Single<&CursorOptions>,
-    camera: Single<&Transform, With<PlayerCamera>>,
+    camera: Query<&Transform, With<PlayerCamera>>,
     mut world: ResMut<VoxelWorld>,
     mut selected: ResMut<SelectedBlock>,
 ) {
@@ -302,6 +304,9 @@ fn interact_with_world(
         return;
     }
 
+    let Ok(camera) = camera.single() else {
+        return;
+    };
     let origin = camera.translation;
     let direction = camera.forward().as_vec3();
     let Some((hit, adjacent)) = trace_voxel(&world, origin, direction) else {
