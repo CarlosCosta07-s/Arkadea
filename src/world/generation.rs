@@ -41,9 +41,8 @@ pub fn generate_world(world: &mut VoxelWorld) {
                     let world_x = chunk_x * CHUNK_SIZE + local_x;
                     let world_z = chunk_z * CHUNK_SIZE + local_z;
                     let biome = hydro.biome(world_x, world_z);
-                    let ground_y = hydro
-                        .ground_height(world_x, world_z)
-                        .clamp(2, CHUNK_HEIGHT - 10) as i32;
+                    let ground_y = (hydro.ground_height(world_x, world_z) as i32)
+                        .clamp(2, CHUNK_HEIGHT - 10);
                     let surface = surface_block(biome);
 
                     for y in 0..=ground_y {
@@ -82,7 +81,7 @@ fn surface_block(biome: Biome) -> BlockId {
     match biome {
         Biome::Ocean | Biome::Beach | Biome::River | Biome::Lake => BlockId::Sand,
         Biome::Mountain => BlockId::Stone,
-        Biome::AlpineMeadow => BlockId::Snow,
+        Biome::AlpineMeadow | Biome::Tundra => BlockId::Snow,
         Biome::Meadow | Biome::TemperateForest => BlockId::Grass,
     }
 }
