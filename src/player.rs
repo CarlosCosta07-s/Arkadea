@@ -4,7 +4,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions},
 };
 
-use crate::world::{BlockId, VoxelWorld, WorldStartupSet};
+use crate::world::{BlockId, VoxelWorld};
 
 const EYE_HEIGHT: f32 = 1.65;
 const GRAVITY: f32 = 22.0;
@@ -39,16 +39,56 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SelectedBlock>()
-            .add_systems(Startup, spawn_player.after(WorldStartupSet))
-            .add_systems(Update, (move_player, interact_with_world).chain());
+            .add_systems(
+                Update,
+                (spawn_player_when_ready, move_player, interact_with_world).chain(),
+            );
     }
 }
 
-fn spawn_player(mut commands: Commands, world: Res<VoxelWorld>) {
-    let ground = world.highest_ground_y(0, 0).unwrap_or(12) as f32;
+fn spawn_player_when_ready(
+    mut commands: Commands,
+    world: Res<VoxelWorld>,
+    existing_camera: Query<Entity, With<PlayerCamera>>,
+) {
+    if world.chunks.is_empty() || !existing_camera.is_empty() {
+        return;
+    }
+
+    // Search outward from the world origin for a dry, walkable starting cell.
+    // The generated seed is free to place its coastlines and lakes naturally.
+    let mut spawn = None;
+    'search: for radius in 0..=56 {
+        for z in -radius..=radius {
+            for x in -radius..=radius {
+                if x.abs().max(z.abs()) != radius {
+                    continue;
+                }
+                let Some(ground_y) = world.highest_ground_y(x, z) else {
+                    continue;
+                };
+                let feet_cell = IVec3::new(x, ground_y + 1, z);
+                if world.get_block(feet_cell) == BlockId::Air
+                    && world.get_block(feet_cell + IVec3::Y) == BlockId::Air
+                {
+                    spawn = Some((x, ground_y, z));
+                    break 'search;
+                }
+            }
+        }
+    }
+
+    let Some((x, ground_y, z)) = spawn else {
+        return;
+    };
+
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, ground + 1.0 + EYE_HEIGHT, 0.0),
+        Transform::from_xyz(
+            x as f32 + 0.5,
+            ground_y as f32 + 1.0 + EYE_HEIGHT,
+            z as f32 + 0.5,
+        ),
         PlayerCamera,
         PlayerMotion {
             yaw: 0.0,
