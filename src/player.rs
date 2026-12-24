@@ -4,7 +4,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions},
 };
 
-use crate::world::{BlockId, VoxelWorld};
+use crate::world::{BlockId, VoxelWorld, WorldStartupSet};
 
 const EYE_HEIGHT: f32 = 1.65;
 const GRAVITY: f32 = 22.0;
@@ -36,13 +36,13 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SelectedBlock>()
-            .add_systems(Startup, spawn_player)
-            .add_systems(Update, (move_player, interact_with_world));
+            .add_systems(Startup, spawn_player.after(WorldStartupSet))
+            .add_systems(Update, (move_player, interact_with_world).chain());
     }
 }
 
 fn spawn_player(mut commands: Commands, world: Res<VoxelWorld>) {
-    let ground = world.highest_solid_y(0, 0).unwrap_or(12) as f32;
+    let ground = world.highest_ground_y(0, 8).unwrap_or(12) as f32;
     commands.spawn((
         Camera3d::default(),
         Transform::from_xyz(0.0, ground + 1.0 + EYE_HEIGHT, 8.0),
@@ -71,7 +71,7 @@ fn move_player(
         cursor.visible = true;
         cursor.grab_mode = CursorGrabMode::None;
     } else if cursor.grab_mode != CursorGrabMode::Locked
-        && mouse_buttons.just_pressed(MouseButton::Left)
+        && mouse_buttons.just_pressed(MouseButton::Middle)
     {
         cursor.visible = false;
         cursor.grab_mode = CursorGrabMode::Locked;
@@ -122,7 +122,7 @@ fn move_player(
     }
 
     let ground_y = world
-        .highest_solid_y(
+        .highest_ground_y(
             transform.translation.x.floor() as i32,
             transform.translation.z.floor() as i32,
         )
