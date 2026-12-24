@@ -6,7 +6,11 @@ mod hydrology;
 mod mesh;
 mod noise;
 
-use std::{collections::{HashMap, HashSet}, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use bevy::{
     prelude::*,
@@ -19,6 +23,7 @@ pub use chunk::{ChunkCoord, VoxelWorld, CHUNK_HEIGHT, CHUNK_SIZE};
 
 const MAX_CHUNK_UPLOADS_PER_FRAME: usize = 4;
 const MAX_DIRTY_CHUNK_BUILDS_IN_FLIGHT: usize = 8;
+const MAX_INITIAL_CHUNK_BUILDS_IN_FLIGHT: usize = 8;
 
 #[derive(Component)]
 struct ChunkEntity(ChunkCoord);
@@ -27,11 +32,44 @@ struct ChunkEntity(ChunkCoord);
 struct WaterChunkEntity(ChunkCoord);
 
 #[derive(Resource, Default)]
+pub struct ChunkFocus(pub Vec2);
+
+#[derive(Resource, Default)]
+pub struct WorldPerformanceMetrics {
+    pub total_mesh_builds: u64,
+    pub initial_mesh_builds: u64,
+    pub dirty_mesh_builds: u64,
+    pub stale_mesh_results_discarded: u64,
+    pub last_mesh_build_ms: f64,
+    pub average_mesh_build_ms: f64,
+    pub peak_mesh_build_ms: f64,
+    total_mesh_build_ms: f64,
+}
+
+impl WorldPerformanceMetrics {
+    fn record_build(&mut self, duration: Duration, dirty: bool) {
+        let elapsed_ms = duration.as_secs_f64() * 1000.0;
+        self.total_mesh_builds = self.total_mesh_builds.saturating_add(1);
+        if dirty {
+            self.dirty_mesh_builds = self.dirty_mesh_builds.saturating_add(1);
+        } else {
+            self.initial_mesh_builds = self.initial_mesh_builds.saturating_add(1);
+        }
+        self.last_mesh_build_ms = elapsed_ms;
+        self.total_mesh_build_ms += elapsed_ms;
+        self.average_mesh_build_ms = self.total_mesh_build_ms / self.total_mesh_builds as f64;
+        self.peak_mesh_build_ms = self.peak_mesh_build_ms.max(elapsed_ms);
+    }
+}
+
+#[derive(Resource, Default)]
 struct WorldGenerationTask(Option<Task<VoxelWorld>>);
 
 #[derive(Resource, Default)]
 struct PendingChunkMeshes {
     tasks: Vec<Task<ChunkMeshes>>,
+    queue: VecDeque<ChunkCoord>,
+    snapshot: Option<Arc<VoxelWorld>>,
 }
 
 #[derive(Resource, Default)]
@@ -69,6 +107,7 @@ struct ChunkMeshes {
     coord: ChunkCoord,
     terrain: Mesh,
     water: Mesh,
+    build_time: Duration,
 }
 
 struct DirtyChunkMeshes {
@@ -76,6 +115,7 @@ struct DirtyChunkMeshes {
     version: u64,
     terrain: Mesh,
     water: Mesh,
+    build_time: Duration,
 }
 
 pub struct WorldPlugin;
@@ -84,6 +124,8 @@ impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VoxelWorld>()
             .init_resource::<WorldReady>()
+            .init_resource::<ChunkFocus>()
+            .init_resource::<WorldPerformanceMetrics>()
             .init_resource::<WorldGenerationTask>()
             .init_resource::<PendingChunkMeshes>()
             .init_resource::<ChunkMeshVersions>()
@@ -100,6 +142,14 @@ impl Plugin for WorldPlugin {
                     .chain(),
             );
     }
+}
+
+fn chunk_priority(coord: ChunkCoord, focus: &ChunkFocus) -> (i64, i32, i32) {
+    let focus_x = (focus.0.x / CHUNK_SIZE as f32).floor() as i32;
+    let focus_z = (focus.0.y / CHUNK_SIZE as f32).floor() as i32;
+    let dx = coord.x as i64 - focus_x as i64;
+    let dz = coord.z as i64 - focus_z as i64;
+    (dx * dx + dz * dz, coord.z, coord.x)
 }
 
 fn start_world_generation(
@@ -123,6 +173,7 @@ fn poll_world_generation(
     mut world: ResMut<VoxelWorld>,
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    focus: Res<ChunkFocus>,
 ) {
     let generated = {
         let Some(task) = task_state.0.as_mut() else {
@@ -160,18 +211,9 @@ fn poll_world_generation(
     let snapshot = Arc::new(world.clone());
     let pool = AsyncComputeTaskPool::get();
     let mut coordinates: Vec<ChunkCoord> = world.chunks.keys().copied().collect();
-    coordinates.sort_by_key(|coord| (coord.z, coord.x));
-
-    for coord in coordinates {
-        let worker_snapshot = Arc::clone(&snapshot);
-        pending.tasks.push(pool.spawn(async move {
-            ChunkMeshes {
-                coord,
-                terrain: mesh::build_chunk_mesh(&worker_snapshot, coord),
-                water: mesh::build_water_mesh(&worker_snapshot, coord),
-            }
-        }));
-    }
+    coordinates.sort_by_key(|coord| chunk_priority(*coord, &focus));
+    pending.queue = coordinates.into();
+    pending.snapshot = Some(snapshot);
 }
 
 fn poll_chunk_meshes(
@@ -180,6 +222,7 @@ fn poll_chunk_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut world_ready: ResMut<WorldReady>,
+    mut metrics: ResMut<WorldPerformanceMetrics>,
     world: Res<VoxelWorld>,
 ) {
     let Some(materials) = materials else {
@@ -200,6 +243,7 @@ fn poll_chunk_meshes(
         };
 
         pending.tasks.swap_remove(index);
+        metrics.record_build(chunk_meshes.build_time, false);
 
         let coord = chunk_meshes.coord;
         let transform = Transform::from_xyz(
@@ -224,7 +268,32 @@ fn poll_chunk_meshes(
         completed_this_frame += 1;
     }
 
-    if pending.tasks.is_empty() && !world.chunks.is_empty() {
+    let available = MAX_INITIAL_CHUNK_BUILDS_IN_FLIGHT.saturating_sub(pending.tasks.len());
+    if available > 0 {
+        if let Some(snapshot) = pending.snapshot.as_ref().cloned() {
+            let pool = AsyncComputeTaskPool::get();
+            for _ in 0..available {
+                let Some(coord) = pending.queue.pop_front() else {
+                    break;
+                };
+                let worker_snapshot = Arc::clone(&snapshot);
+                pending.tasks.push(pool.spawn(async move {
+                    let started = Instant::now();
+                    let terrain = mesh::build_chunk_mesh(&worker_snapshot, coord);
+                    let water = mesh::build_water_mesh(&worker_snapshot, coord);
+                    ChunkMeshes {
+                        coord,
+                        terrain,
+                        water,
+                        build_time: started.elapsed(),
+                    }
+                }));
+            }
+        }
+    }
+
+    if pending.tasks.is_empty() && pending.queue.is_empty() && !world.chunks.is_empty() {
+        pending.snapshot = None;
         world_ready.0 = true;
     }
 }
@@ -232,6 +301,7 @@ fn poll_chunk_meshes(
 fn poll_dirty_chunk_meshes(
     mut pending: ResMut<DirtyChunkRebuilds>,
     versions: Res<ChunkMeshVersions>,
+    mut metrics: ResMut<WorldPerformanceMetrics>,
     world: Res<VoxelWorld>,
     mut meshes: ResMut<Assets<Mesh>>,
     terrain_entities: Query<(&ChunkEntity, &Mesh3d)>,
@@ -250,6 +320,8 @@ fn poll_dirty_chunk_meshes(
         pending.tasks.swap_remove(index);
         pending.in_flight.remove(&result.coord);
 
+        metrics.record_build(result.build_time, true);
+
         // Never publish an older mesh if another edit happened while this
         // worker was running. The dirty set is also checked because edits may
         // be waiting to have their version incremented in the next system.
@@ -258,6 +330,7 @@ fn poll_dirty_chunk_meshes(
         {
             completed.push(result);
         } else {
+            metrics.stale_mesh_results_discarded = metrics.stale_mesh_results_discarded.saturating_add(1);
             pending.queued.insert(result.coord);
         }
     }
@@ -287,6 +360,7 @@ fn rebuild_dirty_chunks(
     mut world: ResMut<VoxelWorld>,
     mut versions: ResMut<ChunkMeshVersions>,
     mut pending: ResMut<DirtyChunkRebuilds>,
+    focus: Res<ChunkFocus>,
 ) {
     // Coalesce multiple edits to the same chunk into one latest-version job.
     let dirty = std::mem::take(&mut world.dirty_chunks);
@@ -309,7 +383,7 @@ fn rebuild_dirty_chunks(
         .copied()
         .filter(|coord| !pending.in_flight.contains(coord))
         .collect();
-    coordinates.sort_by_key(|coord| (coord.z, coord.x));
+    coordinates.sort_by_key(|coord| chunk_priority(*coord, &focus));
     coordinates.truncate(available);
 
     // One immutable snapshot is shared by this batch of background jobs.
@@ -326,11 +400,15 @@ fn rebuild_dirty_chunks(
         let worker_snapshot = Arc::clone(&snapshot);
         pending.in_flight.insert(coord);
         pending.tasks.push(pool.spawn(async move {
+            let started = Instant::now();
+            let terrain = mesh::build_chunk_mesh(&worker_snapshot, coord);
+            let water = mesh::build_water_mesh(&worker_snapshot, coord);
             DirtyChunkMeshes {
                 coord,
                 version,
-                terrain: mesh::build_chunk_mesh(&worker_snapshot, coord),
-                water: mesh::build_water_mesh(&worker_snapshot, coord),
+                terrain,
+                water,
+                build_time: started.elapsed(),
             }
         }));
     }
