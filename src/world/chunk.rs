@@ -145,6 +145,32 @@ impl VoxelWorld {
         true
     }
 
+    /// Copies only the chunk data needed to build the requested meshes:
+    /// each target chunk plus its four horizontal neighbors for border-face
+    /// visibility. This keeps dirty-remesh snapshots proportional to the
+    /// edited area rather than the size of the entire world.
+    pub(crate) fn mesh_snapshot(&self, targets: &[ChunkCoord]) -> Self {
+        let mut required = HashSet::with_capacity(targets.len().saturating_mul(5));
+        for &coord in targets {
+            required.insert(coord);
+            required.insert(ChunkCoord { x: coord.x - 1, z: coord.z });
+            required.insert(ChunkCoord { x: coord.x + 1, z: coord.z });
+            required.insert(ChunkCoord { x: coord.x, z: coord.z - 1 });
+            required.insert(ChunkCoord { x: coord.x, z: coord.z + 1 });
+        }
+
+        let chunks = required
+            .into_iter()
+            .filter_map(|coord| self.chunks.get(&coord).cloned().map(|chunk| (coord, chunk)))
+            .collect();
+
+        Self {
+            chunks,
+            dirty_chunks: HashSet::new(),
+            seed: self.seed,
+        }
+    }
+
     pub fn highest_solid_y(&self, x: i32, z: i32) -> Option<i32> {
         (0..CHUNK_HEIGHT)
             .rev()
@@ -191,6 +217,26 @@ mod tests {
         assert!(!BlockId::Bluebell.is_solid());
         assert!(!BlockId::Water.is_solid());
         assert!(BlockId::BirchWood.is_solid());
+    }
+
+    #[test]
+    fn mesh_snapshot_contains_target_and_cardinal_neighbors_only() {
+        let mut world = VoxelWorld::default();
+        for x in -2..=2 {
+            for z in -2..=2 {
+                world.chunks.insert(ChunkCoord { x, z }, ChunkData::new());
+            }
+        }
+
+        let snapshot = world.mesh_snapshot(&[ChunkCoord { x: 0, z: 0 }]);
+
+        assert_eq!(snapshot.chunks.len(), 5);
+        assert!(snapshot.chunks.contains_key(&ChunkCoord { x: 0, z: 0 }));
+        assert!(snapshot.chunks.contains_key(&ChunkCoord { x: -1, z: 0 }));
+        assert!(snapshot.chunks.contains_key(&ChunkCoord { x: 1, z: 0 }));
+        assert!(snapshot.chunks.contains_key(&ChunkCoord { x: 0, z: -1 }));
+        assert!(snapshot.chunks.contains_key(&ChunkCoord { x: 0, z: 1 }));
+        assert!(!snapshot.chunks.contains_key(&ChunkCoord { x: 1, z: 1 }));
     }
 
     #[test]
