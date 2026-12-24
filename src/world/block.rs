@@ -24,6 +24,9 @@ pub enum BlockId {
     Daisy = 19,
     Poppy = 20,
     Lavender = 21,
+    Violet = 22,
+    Snowdrop = 23,
+    Buttercup = 24,
 }
 
 impl BlockId {
@@ -40,6 +43,9 @@ impl BlockId {
                 | Self::Daisy
                 | Self::Poppy
                 | Self::Lavender
+                | Self::Violet
+                | Self::Snowdrop
+                | Self::Buttercup
         )
     }
 
@@ -81,6 +87,9 @@ impl BlockId {
             Self::Daisy => "Daisy",
             Self::Poppy => "Poppy",
             Self::Lavender => "Lavender",
+            Self::Violet => "Woodland Violet",
+            Self::Snowdrop => "Snowdrop",
+            Self::Buttercup => "Buttercup",
         }
     }
 
@@ -110,6 +119,9 @@ impl BlockId {
             Self::Daisy => [0.95, 0.92, 0.73],
             Self::Poppy => [0.85, 0.14, 0.11],
             Self::Lavender => [0.58, 0.43, 0.76],
+            Self::Violet => [0.43, 0.30, 0.68],
+            Self::Snowdrop => [0.91, 0.95, 0.92],
+            Self::Buttercup => [0.98, 0.82, 0.16],
         }
     }
 
@@ -124,6 +136,9 @@ impl BlockId {
             Self::Daisy => 0.52,
             Self::Poppy => 0.58,
             Self::Lavender => 0.67,
+            Self::Violet => 0.32,
+            Self::Snowdrop => 0.40,
+            Self::Buttercup => 0.46,
             _ => 0.0,
         }
     }
