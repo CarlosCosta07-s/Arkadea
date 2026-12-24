@@ -150,4 +150,13 @@ impl VoxelWorld {
             .rev()
             .find(|&y| self.get_block(IVec3::new(x, y, z)).is_solid())
     }
+
+    /// Returns the highest support block while ignoring leaf canopies.
+    /// Leaves remain collidable, but they do not become accidental terrain floors.
+    pub fn highest_ground_y(&self, x: i32, z: i32) -> Option<i32> {
+        (0..CHUNK_HEIGHT).rev().find(|&y| {
+            let block = self.get_block(IVec3::new(x, y, z));
+            block.is_solid() && block != BlockId::Leaves
+        })
+    }
 }
