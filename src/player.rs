@@ -4,7 +4,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions},
 };
 
-use crate::world::{BlockId, VoxelWorld};
+use crate::world::{BlockId, VoxelWorld, WorldReady};
 
 const EYE_HEIGHT: f32 = 1.65;
 const GRAVITY: f32 = 22.0;
@@ -49,9 +49,10 @@ impl Plugin for PlayerPlugin {
 fn spawn_player_when_ready(
     mut commands: Commands,
     world: Res<VoxelWorld>,
+    world_ready: Res<WorldReady>,
     existing_camera: Query<Entity, With<PlayerCamera>>,
 ) {
-    if world.chunks.is_empty() || !existing_camera.is_empty() {
+    if !world_ready.0 || world.chunks.is_empty() || !existing_camera.is_empty() {
         return;
     }
 
