@@ -139,7 +139,7 @@ fn hash_signed(x: i32, z: i32, seed: u32) -> f32 {
     (value as f64 / u32::MAX as f64) as f32 * 2.0 - 1.0
 }
 
-fn hash01(x: i32, z: i32, seed: u32) -> f32 {
+pub(super) fn hash01(x: i32, z: i32, seed: u32) -> f32 {
     (hash_signed(x, z, seed) + 1.0) * 0.5
 }
 
@@ -159,8 +159,13 @@ mod tests {
 
     #[test]
     fn generation_is_deterministic() {
-        assert_eq!(terrain_height(12, -7, 42), terrain_height(12, -7, 42));
-        assert_eq!(value_noise(1.25, -4.5, 99), value_noise(1.25, -4.5, 99));
+        let first = terrain_height(12, -7, 42);
+        let second = terrain_height(12, -7, 42);
+        assert_eq!(first, second);
+
+        let first_noise = value_noise(1.25, -4.5, 99);
+        let second_noise = value_noise(1.25, -4.5, 99);
+        assert_eq!(first_noise, second_noise);
     }
 
     #[test]
