@@ -77,7 +77,7 @@ pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
     // Flowers are non-colliding crossed billboards, not cube geometry. They
     // are batched into the same chunk mesh and therefore do not create one
     // render entity per plant.
-    append_flowers(&mut builder, world, coord);
+    append_flowers(&mut builder, chunk);
     builder.finish()
 }
 
@@ -103,8 +103,6 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
                         top_mask[(z * CHUNK_SIZE + x) as usize] = true;
                     }
                 }
-                /*
-                */
             }
         }
         merge_water_top_mask(&mut builder, &mut top_mask, y);
@@ -351,7 +349,7 @@ fn merge_face_mask(
     }
 }
 
-fn append_flowers(builder: &mut MeshBuilder, world: &VoxelWorld, coord: ChunkCoord) {
+fn append_flowers(builder: &mut MeshBuilder, chunk: &super::chunk::ChunkData) {
     for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
@@ -399,15 +397,6 @@ fn append_flowers(builder: &mut MeshBuilder, world: &VoxelWorld, coord: ChunkCoo
                 }
             }
         }
-    }
-}
-
-#[inline]
-fn axis_vector(axis: usize, sign: i32) -> IVec3 {
-    match axis {
-        0 => IVec3::new(sign, 0, 0),
-        1 => IVec3::new(0, sign, 0),
-        _ => IVec3::new(0, 0, sign),
     }
 }
 
