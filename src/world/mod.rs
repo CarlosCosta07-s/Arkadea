@@ -54,7 +54,7 @@ pub struct WorldPerformanceMetrics {
     pub last_mesh_build_ms: f64,
     pub average_mesh_build_ms: f64,
     pub peak_mesh_build_ms: f64,
-    /// Current visible-world geometry totals, updated when a chunk mesh is replaced.
+    /// Current loaded-chunk geometry totals, updated when a chunk mesh is replaced.
     pub terrain_quads: u64,
     pub terrain_vertices: u64,
     pub terrain_indices: u64,
