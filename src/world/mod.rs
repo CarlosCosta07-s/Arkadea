@@ -434,7 +434,7 @@ mod mesh_version_tests {
 
     use super::{
         chunk_local_bounds, chunk_priority, ChunkFocus, ChunkMeshVersions,
-        WorldPerformanceMetrics,
+        WorldPerformanceMetrics, CHUNK_HEIGHT, CHUNK_SIZE,
     };
     use crate::world::ChunkCoord;
 
