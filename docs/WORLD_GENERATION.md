@@ -69,6 +69,16 @@ Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesce
 
 `WorldPerformanceMetrics` records completed initial and dirty mesh builds, the latest/average/peak CPU build duration, and the number of stale results discarded. It also tracks the current terrain and water quad, vertex, and index totals across uploaded chunks. When a dirty mesh replaces an existing chunk, its previous geometry counts are subtracted before the new counts are added, so rebuilds do not inflate the reported live totals. These counters are instrumentation, not a benchmark claim: they do not yet measure GPU execution time, frame pacing, or GPU memory use.
 
+## Manual deterministic benchmark
+
+A reproducible CPU-side probe is available for the current 9 × 9 starting region:
+
+```bash
+cargo test deterministic_world_mesh_benchmark -- --ignored --nocapture
+```
+
+The benchmark uses three fixed seeds and reports world-generation time separately from terrain/water mesh-build time, together with quad, vertex, and index totals. It is intentionally ignored by the default test suite because timings vary by machine, compiler profile, and system load. Compare results only on the same machine and build configuration; the numbers are not frame-rate or GPU benchmarks.
+
 ## Performance work still required
 
 - Distance-based chunk culling and streaming so distant chunks need not remain resident.
