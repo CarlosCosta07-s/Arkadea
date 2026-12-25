@@ -26,6 +26,7 @@ The current prototype contains:
 - Asynchronous dirty-chunk remeshing prioritized by player distance, with coalesced edits, eight-job limits, compact snapshots of edited chunks plus their cardinal neighbors, and per-chunk version checks that discard stale results.
 - Runtime mesh-build metrics for completed initial/dirty jobs, average and peak build time, and discarded stale results.
 - Live terrain/water geometry counters for quads, vertices, and indices; per-chunk replacements update totals instead of counting obsolete mesh revisions.
+- A compact in-game hotbar, selected-block feedback, centered aiming marker, control hints, and an optional F3 runtime diagnostics panel.
 - First-person movement, jumping, sprinting, block selection, and voxel editing.
 
 This is an active prototype, not a finished or yet performance-certified game. The generated voxel dataset is still bounded to 9 × 9 chunks; only render meshes are streamed in and out around the player, while voxel data stays resident in memory. Infinite geographic generation, data-level eviction, persistent edits, caves, a full fluid simulation, inventory, crafting, saving/loading, multiplayer, and platform ports are still future work.
@@ -55,6 +56,7 @@ cargo run --release
 | Left mouse button | Remove the targeted solid block |
 | Right mouse button | Place the selected block |
 | 1–5 | Select grass, dirt, stone, sand, or wood |
+| F3 | Show/hide runtime diagnostics |
 | Middle mouse button | Capture the mouse |
 | Escape | Release the mouse |
 
