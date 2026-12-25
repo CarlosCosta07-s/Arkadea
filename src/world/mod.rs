@@ -54,10 +54,50 @@ pub struct WorldPerformanceMetrics {
     pub last_mesh_build_ms: f64,
     pub average_mesh_build_ms: f64,
     pub peak_mesh_build_ms: f64,
+    /// Current visible-world geometry totals, updated when a chunk mesh is replaced.
+    pub terrain_quads: u64,
+    pub terrain_vertices: u64,
+    pub terrain_indices: u64,
+    pub water_quads: u64,
+    pub water_vertices: u64,
+    pub water_indices: u64,
     total_mesh_build_ms: f64,
+    chunk_geometry: HashMap<ChunkCoord, ChunkGeometryStats>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ChunkGeometryStats {
+    terrain: mesh::MeshBuildStats,
+    water: mesh::MeshBuildStats,
 }
 
 impl WorldPerformanceMetrics {
+    fn record_chunk_geometry(
+        &mut self,
+        coord: ChunkCoord,
+        terrain: mesh::MeshBuildStats,
+        water: mesh::MeshBuildStats,
+    ) {
+        if let Some(previous) = self.chunk_geometry.insert(
+            coord,
+            ChunkGeometryStats { terrain, water },
+        ) {
+            self.terrain_quads = self.terrain_quads.saturating_sub(previous.terrain.quads);
+            self.terrain_vertices = self.terrain_vertices.saturating_sub(previous.terrain.vertices);
+            self.terrain_indices = self.terrain_indices.saturating_sub(previous.terrain.indices);
+            self.water_quads = self.water_quads.saturating_sub(previous.water.quads);
+            self.water_vertices = self.water_vertices.saturating_sub(previous.water.vertices);
+            self.water_indices = self.water_indices.saturating_sub(previous.water.indices);
+        }
+
+        self.terrain_quads = self.terrain_quads.saturating_add(terrain.quads);
+        self.terrain_vertices = self.terrain_vertices.saturating_add(terrain.vertices);
+        self.terrain_indices = self.terrain_indices.saturating_add(terrain.indices);
+        self.water_quads = self.water_quads.saturating_add(water.quads);
+        self.water_vertices = self.water_vertices.saturating_add(water.vertices);
+        self.water_indices = self.water_indices.saturating_add(water.indices);
+    }
+
     fn record_build(&mut self, duration: Duration, dirty: bool) {
         let elapsed_ms = duration.as_secs_f64() * 1000.0;
         self.total_mesh_builds = self.total_mesh_builds.saturating_add(1);
@@ -116,8 +156,8 @@ pub struct WorldReady(pub bool);
 
 struct ChunkMeshes {
     coord: ChunkCoord,
-    terrain: Mesh,
-    water: Mesh,
+    terrain: mesh::MeshBuild,
+    water: mesh::MeshBuild,
     build_time: Duration,
 }
 
@@ -256,6 +296,11 @@ fn poll_chunk_meshes(
         metrics.record_build(chunk_meshes.build_time, false);
 
         let coord = chunk_meshes.coord;
+        metrics.record_chunk_geometry(
+            coord,
+            chunk_meshes.terrain.stats,
+            chunk_meshes.water.stats,
+        );
         let transform = Transform::from_xyz(
             (coord.x * CHUNK_SIZE) as f32,
             0.0,
@@ -263,14 +308,14 @@ fn poll_chunk_meshes(
         );
 
         commands.spawn((
-            Mesh3d(meshes.add(chunk_meshes.terrain)),
+            Mesh3d(meshes.add(chunk_meshes.terrain.mesh)),
             MeshMaterial3d(terrain_material.clone()),
             transform,
             chunk_local_bounds(),
             ChunkEntity(coord),
         ));
         commands.spawn((
-            Mesh3d(meshes.add(chunk_meshes.water)),
+            Mesh3d(meshes.add(chunk_meshes.water.mesh)),
             MeshMaterial3d(water_material.clone()),
             transform,
             chunk_local_bounds(),
@@ -348,22 +393,34 @@ fn poll_dirty_chunk_meshes(
     }
 
     for result in completed {
+        let coord = result.coord;
+        let terrain_stats = result.terrain.stats;
+        let water_stats = result.water.stats;
+        let mut terrain_updated = false;
+        let mut water_updated = false;
+
         for (chunk, mesh_handle) in &terrain_entities {
-            if chunk.0 == result.coord {
+            if chunk.0 == coord {
                 if let Some(mut mesh_asset) = meshes.get_mut(&mesh_handle.0) {
-                    *mesh_asset = result.terrain;
+                    *mesh_asset = result.terrain.mesh;
+                    terrain_updated = true;
                 }
                 break;
             }
         }
 
         for (chunk, mesh_handle) in &water_entities {
-            if chunk.0 == result.coord {
+            if chunk.0 == coord {
                 if let Some(mut mesh_asset) = meshes.get_mut(&mesh_handle.0) {
-                    *mesh_asset = result.water;
+                    *mesh_asset = result.water.mesh;
+                    water_updated = true;
                 }
                 break;
             }
+        }
+
+        if terrain_updated && water_updated {
+            metrics.record_chunk_geometry(coord, terrain_stats, water_stats);
         }
     }
 }
@@ -434,9 +491,35 @@ mod mesh_version_tests {
 
     use super::{
         chunk_local_bounds, chunk_priority, ChunkFocus, ChunkMeshVersions,
-        WorldPerformanceMetrics, CHUNK_HEIGHT, CHUNK_SIZE,
+        WorldPerformanceMetrics, ChunkCoord, CHUNK_HEIGHT, CHUNK_SIZE,
     };
-    use crate::world::ChunkCoord;
+    use crate::world::mesh::MeshBuildStats;
+
+    #[test]
+    fn geometry_metrics_replace_previous_chunk_totals_instead_of_accumulating_rebuilds() {
+        let coord = ChunkCoord { x: -1, z: 2 };
+        let mut metrics = WorldPerformanceMetrics::default();
+
+        metrics.record_chunk_geometry(
+            coord,
+            MeshBuildStats { quads: 6, vertices: 24, indices: 36 },
+            MeshBuildStats { quads: 5, vertices: 20, indices: 30 },
+        );
+        assert_eq!(metrics.terrain_quads, 6);
+        assert_eq!(metrics.water_quads, 5);
+
+        metrics.record_chunk_geometry(
+            coord,
+            MeshBuildStats { quads: 3, vertices: 12, indices: 18 },
+            MeshBuildStats::default(),
+        );
+        assert_eq!(metrics.terrain_quads, 3);
+        assert_eq!(metrics.terrain_vertices, 12);
+        assert_eq!(metrics.terrain_indices, 18);
+        assert_eq!(metrics.water_quads, 0);
+        assert_eq!(metrics.water_vertices, 0);
+        assert_eq!(metrics.water_indices, 0);
+    }
 
     #[test]
     fn chunk_bounds_cover_the_entire_editable_voxel_volume() {
