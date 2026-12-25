@@ -617,6 +617,50 @@ mod tests {
     }
 
     #[test]
+    fn water_bank_winding_matches_all_horizontal_face_normals() {
+        let cases = [
+            (0, -1, 2, [0.0, 0.0, 0.0], [ -1.0, 0.0, 0.0]),
+            (0, 1, 2, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            (2, -1, 0, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            (2, 1, 0, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+        ];
+
+        for (normal_axis, sign, u_axis, base, expected_normal) in cases {
+            let mut builder = MeshBuilder::default();
+            let mut mask = vec![true; 4];
+
+            merge_water_side_mask(
+                &mut builder,
+                &mut mask,
+                base,
+                normal_axis,
+                sign,
+                u_axis,
+                1,
+                2,
+                2,
+            );
+
+            let a = builder.positions[1];
+            let b = builder.positions[0];
+            let c = builder.positions[2];
+            let ab = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            let bc = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+            let cross = [
+                ab[1] * bc[2] - ab[2] * bc[1],
+                ab[2] * bc[0] - ab[0] * bc[2],
+                ab[0] * bc[1] - ab[1] * bc[0],
+            ];
+            let dot = cross[0] * expected_normal[0]
+                + cross[1] * expected_normal[1]
+                + cross[2] * expected_normal[2];
+
+            assert!(dot > 0.0, "water face winding opposes its outward normal");
+            assert!(builder.normals.iter().all(|normal| *normal == expected_normal));
+        }
+    }
+
+    #[test]
     fn a_full_water_surface_merges_into_one_quad() {
         let mut builder = MeshBuilder::default();
         let mut mask = vec![true; 16 * 16];
