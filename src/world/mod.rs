@@ -18,7 +18,6 @@ use bevy::{
     tasks::{futures_lite::future, AsyncComputeTaskPool, Task},
 };
 
-pub use biome::Biome;
 pub use block::BlockId;
 pub use chunk::{ChunkCoord, VoxelWorld, CHUNK_HEIGHT, CHUNK_SIZE};
 
@@ -321,7 +320,7 @@ fn poll_chunk_meshes(
             continue;
         };
 
-        pending.tasks.swap_remove(index);
+        let _ = pending.tasks.swap_remove(index);
         pending.in_flight.remove(&chunk_meshes.coord);
         metrics.record_build(chunk_meshes.build_time, false);
 
@@ -696,7 +695,7 @@ mod mesh_version_tests {
 
     use super::{
         chunk_local_bounds, chunk_priority, desired_chunk_coords, ChunkFocus,
-        ChunkMeshVersions, ChunkRenderSettings, WorldPerformanceMetrics, ChunkCoord,
+        ChunkMeshVersions, ChunkRenderSettings, VoxelWorld, WorldPerformanceMetrics, ChunkCoord,
         CHUNK_HEIGHT, CHUNK_SIZE,
     };
     use crate::world::mesh::MeshBuildStats;
