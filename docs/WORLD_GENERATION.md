@@ -61,6 +61,7 @@ The chunk renderer:
 - Omits faces hidden by solid neighboring voxels, including across chunk boundaries.
 - Batches flowers into crossed double-sided quads instead of creating one render entity per plant.
 - Builds water as a separate translucent mesh.
+- Assigns every terrain and water mesh a stable local-space AABB covering the full 16 × 96 × 16 chunk volume. Bevy uses these bounds for its built-in per-camera frustum culling; the bounds remain valid after edits replace mesh data.
 
 World generation runs on Bevy's asynchronous compute pool. A shared immutable voxel snapshot is used by parallel mesh jobs. Initial chunks are ordered by squared distance from the current spawn/player focus, and at most eight mesh builds are in flight at once. Completed initial meshes are uploaded in batches capped at four per frame to avoid creating the entire region's render assets in one frame.
 
@@ -70,9 +71,9 @@ Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesce
 
 ## Performance work still required
 
-- Frustum and occlusion-aware chunk visibility.
-- Greedy-mesh benchmarks against the baseline mesher.
-- Frustum and occlusion-aware visibility to avoid building or uploading chunks that cannot contribute to the current view.
+- Distance-based chunk culling and streaming so distant chunks need not remain resident.
+- Occlusion-aware visibility to avoid processing chunks hidden behind other terrain.
+- Greedy-mesh benchmarks against a simple baseline mesher.
 - Better memory accounting and chunk compression.
 - Distance-based terrain LOD.
 - Texture atlases/material batching and GPU-driven rendering experiments.
