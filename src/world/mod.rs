@@ -7,7 +7,7 @@ mod mesh;
 mod noise;
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -24,7 +24,7 @@ pub use chunk::{ChunkCoord, VoxelWorld, CHUNK_HEIGHT, CHUNK_SIZE};
 
 const MAX_CHUNK_UPLOADS_PER_FRAME: usize = 4;
 const MAX_DIRTY_CHUNK_BUILDS_IN_FLIGHT: usize = 8;
-const MAX_INITIAL_CHUNK_BUILDS_IN_FLIGHT: usize = 8;
+const MAX_CHUNK_BUILDS_IN_FLIGHT: usize = 8;
 
 #[derive(Component)]
 struct ChunkEntity(ChunkCoord);
@@ -45,12 +45,26 @@ fn chunk_local_bounds() -> Aabb {
 #[derive(Resource, Default)]
 pub struct ChunkFocus(pub Vec2);
 
+/// Maximum horizontal chunk radius whose terrain and water meshes stay resident.
+#[derive(Resource)]
+pub struct ChunkRenderSettings {
+    pub view_distance_chunks: i32,
+}
+
+impl Default for ChunkRenderSettings {
+    fn default() -> Self {
+        Self { view_distance_chunks: 3 }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct WorldPerformanceMetrics {
     pub total_mesh_builds: u64,
     pub initial_mesh_builds: u64,
     pub dirty_mesh_builds: u64,
     pub stale_mesh_results_discarded: u64,
+    pub mesh_results_discarded_out_of_range: u64,
+    pub render_resident_chunks: u64,
     pub last_mesh_build_ms: f64,
     pub average_mesh_build_ms: f64,
     pub peak_mesh_build_ms: f64,
@@ -78,10 +92,14 @@ impl WorldPerformanceMetrics {
         terrain: mesh::MeshBuildStats,
         water: mesh::MeshBuildStats,
     ) {
-        if let Some(previous) = self.chunk_geometry.insert(
+        let previous = self.chunk_geometry.insert(
             coord,
             ChunkGeometryStats { terrain, water },
-        ) {
+        );
+        if previous.is_none() {
+            self.render_resident_chunks = self.render_resident_chunks.saturating_add(1);
+        }
+        if let Some(previous) = previous {
             self.terrain_quads = self.terrain_quads.saturating_sub(previous.terrain.quads);
             self.terrain_vertices = self.terrain_vertices.saturating_sub(previous.terrain.vertices);
             self.terrain_indices = self.terrain_indices.saturating_sub(previous.terrain.indices);
@@ -96,6 +114,20 @@ impl WorldPerformanceMetrics {
         self.water_quads = self.water_quads.saturating_add(water.quads);
         self.water_vertices = self.water_vertices.saturating_add(water.vertices);
         self.water_indices = self.water_indices.saturating_add(water.indices);
+    }
+
+    fn remove_chunk_geometry(&mut self, coord: ChunkCoord) {
+        let Some(previous) = self.chunk_geometry.remove(&coord) else {
+            return;
+        };
+
+        self.render_resident_chunks = self.render_resident_chunks.saturating_sub(1);
+        self.terrain_quads = self.terrain_quads.saturating_sub(previous.terrain.quads);
+        self.terrain_vertices = self.terrain_vertices.saturating_sub(previous.terrain.vertices);
+        self.terrain_indices = self.terrain_indices.saturating_sub(previous.terrain.indices);
+        self.water_quads = self.water_quads.saturating_sub(previous.water.quads);
+        self.water_vertices = self.water_vertices.saturating_sub(previous.water.vertices);
+        self.water_indices = self.water_indices.saturating_sub(previous.water.indices);
     }
 
     fn record_build(&mut self, duration: Duration, dirty: bool) {
@@ -119,8 +151,9 @@ struct WorldGenerationTask(Option<Task<VoxelWorld>>);
 #[derive(Resource, Default)]
 struct PendingChunkMeshes {
     tasks: Vec<Task<ChunkMeshes>>,
-    queue: VecDeque<ChunkCoord>,
-    snapshot: Option<Arc<VoxelWorld>>,
+    in_flight: HashSet<ChunkCoord>,
+    desired: HashSet<ChunkCoord>,
+    resident: HashSet<ChunkCoord>,
 }
 
 #[derive(Resource, Default)]
@@ -156,6 +189,7 @@ pub struct WorldReady(pub bool);
 
 struct ChunkMeshes {
     coord: ChunkCoord,
+    version: u64,
     terrain: mesh::MeshBuild,
     water: mesh::MeshBuild,
     build_time: Duration,
@@ -176,6 +210,7 @@ impl Plugin for WorldPlugin {
         app.init_resource::<VoxelWorld>()
             .init_resource::<WorldReady>()
             .init_resource::<ChunkFocus>()
+            .init_resource::<ChunkRenderSettings>()
             .init_resource::<WorldPerformanceMetrics>()
             .init_resource::<WorldGenerationTask>()
             .init_resource::<PendingChunkMeshes>()
@@ -186,9 +221,11 @@ impl Plugin for WorldPlugin {
                 Update,
                 (
                     poll_world_generation,
+                    refresh_chunk_residency,
                     poll_chunk_meshes,
                     poll_dirty_chunk_meshes,
                     rebuild_dirty_chunks,
+                    schedule_chunk_meshes,
                 )
                     .chain(),
             );
@@ -220,11 +257,10 @@ fn start_world_generation(
 
 fn poll_world_generation(
     mut task_state: ResMut<WorldGenerationTask>,
-    mut pending: ResMut<PendingChunkMeshes>,
     mut world: ResMut<VoxelWorld>,
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    focus: Res<ChunkFocus>,
+    mut world_ready: ResMut<WorldReady>,
 ) {
     let generated = {
         let Some(task) = task_state.0.as_mut() else {
@@ -256,14 +292,9 @@ fn poll_world_generation(
         water: water_material,
     });
 
-    // One immutable world snapshot is shared by all chunk workers. This avoids
-    // cloning the voxel map once per chunk and keeps mesh jobs off the main
-    // thread, following the concurrent chunk-work principle used by C2ME.
-    let snapshot = Arc::new(world.clone());
-    let mut coordinates: Vec<ChunkCoord> = world.chunks.keys().copied().collect();
-    coordinates.sort_by_key(|coord| chunk_priority(*coord, &focus));
-    pending.queue = coordinates.into();
-    pending.snapshot = Some(snapshot);
+    // Voxel data becomes ready independently from render-mesh residency.
+    // Meshes are scheduled later only for chunks near the current player focus.
+    world_ready.0 = !world.chunks.is_empty();
 }
 
 fn poll_chunk_meshes(
@@ -271,21 +302,19 @@ fn poll_chunk_meshes(
     materials: Option<Res<ChunkMaterials>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut world_ready: ResMut<WorldReady>,
     mut metrics: ResMut<WorldPerformanceMetrics>,
     world: Res<VoxelWorld>,
+    versions: Res<ChunkMeshVersions>,
 ) {
     let Some(materials) = materials else {
         return;
     };
     let terrain_material = materials.terrain.clone();
     let water_material = materials.water.clone();
-    let mut completed_this_frame = 0;
-
+    let mut uploaded_this_frame = 0;
     let mut index = 0;
-    while index < pending.tasks.len()
-        && completed_this_frame < MAX_CHUNK_UPLOADS_PER_FRAME
-    {
+
+    while index < pending.tasks.len() && uploaded_this_frame < MAX_CHUNK_UPLOADS_PER_FRAME {
         let result = future::block_on(future::poll_once(&mut pending.tasks[index]));
         let Some(chunk_meshes) = result else {
             index += 1;
@@ -293,14 +322,30 @@ fn poll_chunk_meshes(
         };
 
         pending.tasks.swap_remove(index);
+        pending.in_flight.remove(&chunk_meshes.coord);
         metrics.record_build(chunk_meshes.build_time, false);
 
         let coord = chunk_meshes.coord;
+        let version_is_current = versions.is_current(coord, chunk_meshes.version)
+            && !world.dirty_chunks.contains(&coord);
+        if !version_is_current || pending.resident.contains(&coord) {
+            metrics.stale_mesh_results_discarded =
+                metrics.stale_mesh_results_discarded.saturating_add(1);
+            continue;
+        }
+        if !pending.desired.contains(&coord) {
+            metrics.mesh_results_discarded_out_of_range =
+                metrics.mesh_results_discarded_out_of_range.saturating_add(1);
+            continue;
+        }
+
         metrics.record_chunk_geometry(
             coord,
             chunk_meshes.terrain.stats,
             chunk_meshes.water.stats,
         );
+        pending.resident.insert(coord);
+
         let transform = Transform::from_xyz(
             (coord.x * CHUNK_SIZE) as f32,
             0.0,
@@ -322,37 +367,71 @@ fn poll_chunk_meshes(
             WaterChunkEntity(coord),
         ));
 
-        completed_this_frame += 1;
+        uploaded_this_frame += 1;
+    }
+}
+
+fn desired_chunk_coords(
+    world: &VoxelWorld,
+    focus: &ChunkFocus,
+    view_distance_chunks: i32,
+) -> HashSet<ChunkCoord> {
+    let focus_x = (focus.0.x / CHUNK_SIZE as f32).floor() as i32;
+    let focus_z = (focus.0.y / CHUNK_SIZE as f32).floor() as i32;
+    let radius = view_distance_chunks.max(0) as i64;
+    let radius_squared = radius * radius;
+
+    world
+        .chunks
+        .keys()
+        .copied()
+        .filter(|coord| {
+            let dx = coord.x as i64 - focus_x as i64;
+            let dz = coord.z as i64 - focus_z as i64;
+            dx * dx + dz * dz <= radius_squared
+        })
+        .collect()
+}
+
+fn refresh_chunk_residency(
+    world: Res<VoxelWorld>,
+    world_ready: Res<WorldReady>,
+    focus: Res<ChunkFocus>,
+    settings: Res<ChunkRenderSettings>,
+    mut pending: ResMut<PendingChunkMeshes>,
+    mut versions: ResMut<ChunkMeshVersions>,
+    mut metrics: ResMut<WorldPerformanceMetrics>,
+    mut commands: Commands,
+    terrain_entities: Query<(Entity, &ChunkEntity)>,
+    water_entities: Query<(Entity, &WaterChunkEntity)>,
+) {
+    if !world_ready.0 {
+        return;
     }
 
-    let available = MAX_INITIAL_CHUNK_BUILDS_IN_FLIGHT.saturating_sub(pending.tasks.len());
-    if available > 0 {
-        if let Some(snapshot) = pending.snapshot.as_ref().cloned() {
-            let pool = AsyncComputeTaskPool::get();
-            for _ in 0..available {
-                let Some(coord) = pending.queue.pop_front() else {
-                    break;
-                };
-                let worker_snapshot = Arc::clone(&snapshot);
-                pending.tasks.push(pool.spawn(async move {
-                    let started = Instant::now();
-                    let terrain = mesh::build_chunk_mesh(&worker_snapshot, coord);
-                    let water = mesh::build_water_mesh(&worker_snapshot, coord);
-                    ChunkMeshes {
-                        coord,
-                        terrain,
-                        water,
-                        build_time: started.elapsed(),
-                    }
-                }));
-            }
+    let desired = desired_chunk_coords(&world, &focus, settings.view_distance_chunks);
+    let mut evicted = HashSet::new();
+
+    for (entity, chunk) in &terrain_entities {
+        if !desired.contains(&chunk.0) {
+            commands.entity(entity).despawn();
+            evicted.insert(chunk.0);
+        }
+    }
+    for (entity, chunk) in &water_entities {
+        if !desired.contains(&chunk.0) {
+            commands.entity(entity).despawn();
+            evicted.insert(chunk.0);
         }
     }
 
-    if pending.tasks.is_empty() && pending.queue.is_empty() && !world.chunks.is_empty() {
-        pending.snapshot = None;
-        world_ready.0 = true;
+    for coord in evicted {
+        pending.resident.remove(&coord);
+        versions.bump(coord);
+        metrics.remove_chunk_geometry(coord);
     }
+
+    pending.desired = desired;
 }
 
 fn poll_dirty_chunk_meshes(
@@ -430,13 +509,19 @@ fn rebuild_dirty_chunks(
     mut versions: ResMut<ChunkMeshVersions>,
     mut pending: ResMut<DirtyChunkRebuilds>,
     focus: Res<ChunkFocus>,
+    resident_chunks: Res<PendingChunkMeshes>,
 ) {
     // Coalesce multiple edits to the same chunk into one latest-version job.
     let dirty = std::mem::take(&mut world.dirty_chunks);
     for coord in dirty {
         versions.bump(coord);
-        pending.queued.insert(coord);
+        if resident_chunks.resident.contains(&coord) {
+            pending.queued.insert(coord);
+        }
     }
+    pending
+        .queued
+        .retain(|coord| resident_chunks.resident.contains(coord));
 
     let available = MAX_DIRTY_CHUNK_BUILDS_IN_FLIGHT
         .saturating_sub(pending.in_flight.len());
@@ -473,6 +558,63 @@ fn rebuild_dirty_chunks(
             let terrain = mesh::build_chunk_mesh(&worker_snapshot, coord);
             let water = mesh::build_water_mesh(&worker_snapshot, coord);
             DirtyChunkMeshes {
+                coord,
+                version,
+                terrain,
+                water,
+                build_time: started.elapsed(),
+            }
+        }));
+    }
+}
+
+fn schedule_chunk_meshes(
+    world: Res<VoxelWorld>,
+    focus: Res<ChunkFocus>,
+    mut pending: ResMut<PendingChunkMeshes>,
+    versions: Res<ChunkMeshVersions>,
+) {
+    if pending.desired.is_empty() {
+        return;
+    }
+
+    let available = MAX_CHUNK_BUILDS_IN_FLIGHT.saturating_sub(pending.in_flight.len());
+    if available == 0 {
+        return;
+    }
+
+    let mut coordinates: Vec<ChunkCoord> = pending
+        .desired
+        .iter()
+        .copied()
+        .filter(|coord| {
+            !pending.resident.contains(coord) && !pending.in_flight.contains(coord)
+        })
+        .collect();
+    coordinates.sort_by_key(|coord| chunk_priority(*coord, &focus));
+    coordinates.truncate(available);
+    if coordinates.is_empty() {
+        return;
+    }
+
+    // Each batch snapshots the latest voxel state and only the target chunks
+    // plus border neighbors. Off-range chunks do not enter worker snapshots.
+    let snapshot = Arc::new(world.mesh_snapshot(&coordinates));
+    let pool = AsyncComputeTaskPool::get();
+
+    for coord in coordinates {
+        if !snapshot.chunks.contains_key(&coord) {
+            continue;
+        }
+
+        let version = versions.0.get(&coord).copied().unwrap_or_default();
+        let worker_snapshot = Arc::clone(&snapshot);
+        pending.in_flight.insert(coord);
+        pending.tasks.push(pool.spawn(async move {
+            let started = Instant::now();
+            let terrain = mesh::build_chunk_mesh(&worker_snapshot, coord);
+            let water = mesh::build_water_mesh(&worker_snapshot, coord);
+            ChunkMeshes {
                 coord,
                 version,
                 terrain,
@@ -553,8 +695,9 @@ mod mesh_version_tests {
     use bevy::prelude::Vec2;
 
     use super::{
-        chunk_local_bounds, chunk_priority, ChunkFocus, ChunkMeshVersions,
-        WorldPerformanceMetrics, ChunkCoord, CHUNK_HEIGHT, CHUNK_SIZE,
+        chunk_local_bounds, chunk_priority, desired_chunk_coords, ChunkFocus,
+        ChunkMeshVersions, ChunkRenderSettings, WorldPerformanceMetrics, ChunkCoord,
+        CHUNK_HEIGHT, CHUNK_SIZE,
     };
     use crate::world::mesh::MeshBuildStats;
 
@@ -582,6 +725,56 @@ mod mesh_version_tests {
         assert_eq!(metrics.water_quads, 0);
         assert_eq!(metrics.water_vertices, 0);
         assert_eq!(metrics.water_indices, 0);
+    }
+
+    #[test]
+    fn render_geometry_totals_track_resident_chunks_and_eviction() {
+        let first = ChunkCoord { x: 0, z: 0 };
+        let second = ChunkCoord { x: 1, z: 0 };
+        let mut metrics = WorldPerformanceMetrics::default();
+
+        metrics.record_chunk_geometry(
+            first,
+            MeshBuildStats { quads: 6, vertices: 24, indices: 36 },
+            MeshBuildStats::default(),
+        );
+        metrics.record_chunk_geometry(
+            second,
+            MeshBuildStats { quads: 2, vertices: 8, indices: 12 },
+            MeshBuildStats::default(),
+        );
+        assert_eq!(metrics.render_resident_chunks, 2);
+        assert_eq!(metrics.terrain_quads, 8);
+
+        metrics.remove_chunk_geometry(first);
+        assert_eq!(metrics.render_resident_chunks, 1);
+        assert_eq!(metrics.terrain_quads, 2);
+        assert_eq!(metrics.terrain_vertices, 8);
+        assert_eq!(metrics.terrain_indices, 12);
+    }
+
+    #[test]
+    fn render_distance_selects_only_existing_chunks_inside_radius() {
+        let mut world = VoxelWorld::default();
+        for x in -4..=4 {
+            for z in -4..=4 {
+                world.chunks.insert(
+                    ChunkCoord { x, z },
+                    crate::world::chunk::ChunkData::new(),
+                );
+            }
+        }
+        let focus = ChunkFocus(Vec2::new(-16.0, 16.0));
+        let desired = desired_chunk_coords(&world, &focus, 1);
+
+        assert_eq!(desired.len(), 5);
+        assert!(desired.contains(&ChunkCoord { x: -1, z: 1 }));
+        assert!(desired.contains(&ChunkCoord { x: -2, z: 1 }));
+        assert!(desired.contains(&ChunkCoord { x: 0, z: 1 }));
+        assert!(desired.contains(&ChunkCoord { x: -1, z: 0 }));
+        assert!(desired.contains(&ChunkCoord { x: -1, z: 2 }));
+        assert!(!desired.contains(&ChunkCoord { x: 1, z: 1 }));
+        assert_eq!(ChunkRenderSettings::default().view_distance_chunks, 3);
     }
 
     #[test]
