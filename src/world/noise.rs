@@ -20,8 +20,9 @@ pub(super) fn fbm(x: f32, z: f32, seed: u32) -> f32 {
     let mut total = 0.0;
     let mut normalization = 0.0;
 
-    for octave in 0..5 {
-        total += value_noise(x * frequency, z * frequency, seed ^ (octave * 0x9E37_79B9)) * amplitude;
+    for octave in 0_u32..5 {
+        let octave_seed = seed ^ octave.wrapping_mul(0x9E37_79B9);
+        total += value_noise(x * frequency, z * frequency, octave_seed) * amplitude;
         normalization += amplitude;
         amplitude *= 0.5;
         frequency *= 2.03;
@@ -63,6 +64,23 @@ mod tests {
     fn samples_are_deterministic() {
         assert_eq!(value_noise(-12.25, 4.75, 123), value_noise(-12.25, 4.75, 123));
         assert_eq!(fbm(8.0, -3.0, 456), fbm(8.0, -3.0, 456));
+    }
+
+    #[test]
+    fn octave_seed_mixing_wraps_deterministically_across_many_seeds() {
+        for seed in [0, 1, 42, 0xA17A_DEA1, u32::MAX] {
+            for z in -8..=8 {
+                for x in -8..=8 {
+                    let sample = fbm(x as f32 * 0.25, z as f32 * 0.25, seed);
+                    assert!(sample.is_finite());
+                    assert!((-1.0..=1.0).contains(&sample));
+                    assert_eq!(
+                        sample,
+                        fbm(x as f32 * 0.25, z as f32 * 0.25, seed)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
