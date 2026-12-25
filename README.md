@@ -25,6 +25,7 @@ The current prototype contains:
 - Background world generation with at most eight initial chunk-mesh jobs in flight, scheduled by distance from the spawn/player focus and uploaded at most four per frame.
 - Asynchronous dirty-chunk remeshing prioritized by player distance, with coalesced edits, eight-job limits, compact snapshots of edited chunks plus their cardinal neighbors, and per-chunk version checks that discard stale results.
 - Runtime mesh-build metrics for completed initial/dirty jobs, average and peak build time, and discarded stale results.
+- Live terrain/water geometry counters for quads, vertices, and indices; per-chunk replacements update totals instead of counting obsolete mesh revisions.
 - First-person movement, jumping, sprinting, block selection, and voxel editing.
 
 This is an active prototype, not a finished or yet performance-certified game. The starting region is bounded. Infinite chunk streaming, caves, a full fluid simulation, inventory, crafting, saving/loading, multiplayer, and platform ports are still future work.
