@@ -53,6 +53,9 @@ Flower placement is clustered by a low-frequency patch field and then filtered b
 The first pass is intentionally species-aware but still stylized voxel vegetation. Seasonal phenology, species competition, soil pH, pollinators, and local plant communities are future improvements.
 
 ## Chunk rendering
+The current generated voxel dataset remains bounded to the 9 × 9 starting region. This stage streams render meshes only; it does not yet generate new geographic tiles outside that region or unload voxel data from memory. Infinite world generation, persistent per-chunk edits, data-level eviction, and save/reload of distant chunks are still future work.
+
+
 
 The chunk renderer:
 
@@ -63,9 +66,9 @@ The chunk renderer:
 - Builds water as a separate translucent mesh, greedily merging exposed top surfaces and vertical banks into larger quads.
 - Assigns every terrain and water mesh a stable local-space AABB covering the full 16 × 96 × 16 chunk volume. Bevy uses these bounds for its built-in per-camera frustum culling; the bounds remain valid after edits replace mesh data.
 
-World generation runs on Bevy's asynchronous compute pool. A shared immutable voxel snapshot is used by parallel mesh jobs. Initial chunks are ordered by squared distance from the current spawn/player focus, and at most eight mesh builds are in flight at once. Completed initial meshes are uploaded in batches capped at four per frame to avoid creating the entire region's render assets in one frame.
+World generation runs on Bevy's asynchronous compute pool. Voxel data becomes ready independently from render-mesh residency, so the player does not need to wait for every chunk mesh before entering the world. The renderer maintains a circular horizontal residency radius around the player's current chunk; the default radius is three chunks and can be changed through `ChunkRenderSettings`. Missing in-range meshes are prioritized by player distance, built from compact snapshots of the target chunks plus cardinal neighbors, and limited to eight jobs in flight. Completed meshes are uploaded at most four per frame. Render entities outside the desired radius are despawned, and their geometry counters are removed.
 
-Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesced and prioritized by squared distance from the player's current chunk. Each dirty-remesh batch uses a compact immutable snapshot containing only its target chunks and their four cardinal neighbors, preserving border-face visibility without cloning unrelated world data. At most eight dirty-chunk builds may be in flight. Every chunk has a monotonically increasing mesh version; a worker result is applied only if its version is still current. If a chunk changes while its worker is running, the stale result is discarded and the latest version is queued again. This prevents an older mesh from overwriting a newer edit while keeping expensive mesh construction off the main thread.
+Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesced and prioritized by squared distance from the player's current chunk. Only currently resident chunks are remeshed immediately; changes to non-resident chunks remain in voxel storage and are reflected when a fresh mesh is built after the chunk re-enters range. Each dirty-remesh batch uses a compact immutable snapshot containing only its target chunks and their four cardinal neighbors, preserving border-face visibility without cloning unrelated world data. At most eight dirty-chunk builds may be in flight. Every chunk has a monotonically increasing mesh version; a worker result is applied only if its version is still current. Eviction also advances the version, preventing an older task from being applied if the chunk is loaded again.
 
 `WorldPerformanceMetrics` records completed initial and dirty mesh builds, the latest/average/peak CPU build duration, and the number of stale results discarded. It also tracks the current terrain and water quad, vertex, and index totals across uploaded chunks. When a dirty mesh replaces an existing chunk, its previous geometry counts are subtracted before the new counts are added, so rebuilds do not inflate the reported live totals. These counters are instrumentation, not a benchmark claim: they do not yet measure GPU execution time, frame pacing, or GPU memory use.
 
