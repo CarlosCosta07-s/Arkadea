@@ -21,6 +21,7 @@ The current prototype contains:
 - Meadow flowers: daisies, poppies, and lavender.
 - Greedy chunk meshing that fuses adjacent coplanar faces of the same block type.
 - Separate translucent water meshes and batched crossed flower geometry.
+- Stable full-chunk AABBs on terrain and water meshes, enabling Bevy's built-in camera frustum culling while keeping bounds correct after voxel edits.
 - Background world generation with at most eight initial chunk-mesh jobs in flight, scheduled by distance from the spawn/player focus and uploaded at most four per frame.
 - Asynchronous dirty-chunk remeshing prioritized by player distance, with coalesced edits, eight-job limits, compact snapshots of edited chunks plus their cardinal neighbors, and per-chunk version checks that discard stale results.
 - Runtime mesh-build metrics for completed initial/dirty jobs, average and peak build time, and discarded stale results.
@@ -79,7 +80,7 @@ Voxel data is independent from render meshes. The geographic map is also indepen
 
 The current renderer uses a custom greedy mesher, cross-batched flower geometry, a separate water pass, immutable world snapshots for worker tasks, version-checked asynchronous dirty-chunk rebuilds, and staged uploads. These are original implementations of general ideas explored in high-performance voxel renderers and chunk-generation mods.
 
-They are not yet a claim of parity with specialized GPU renderers. The current runtime metrics measure CPU mesh-build duration; GPU timing, memory sampling, reproducible seed-based benchmarks, visible-chunk culling, mesh reuse, and distance-based levels of detail remain future work.
+They are not yet a claim of parity with specialized GPU renderers. The current runtime metrics measure CPU mesh-build duration; GPU timing, memory sampling, reproducible seed-based benchmarks, distance-based chunk unloading, occlusion culling, mesh reuse, and distance-based levels of detail remain future work. Per-camera frustum culling currently uses stable chunk-sized AABBs supplied to Bevy.
 
 ## Roadmap
 
