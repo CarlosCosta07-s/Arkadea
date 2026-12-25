@@ -13,6 +13,7 @@ use std::{
 };
 
 use bevy::{
+    camera::primitives::Aabb,
     prelude::*,
     tasks::{futures_lite::future, AsyncComputeTaskPool, Task},
 };
@@ -30,6 +31,16 @@ struct ChunkEntity(ChunkCoord);
 
 #[derive(Component)]
 struct WaterChunkEntity(ChunkCoord);
+
+/// Stable local-space bounds for every mesh belonging to a chunk. The full
+/// voxel volume remains valid after edits, so Bevy's frustum culling never
+/// relies on bounds from an older mesh revision.
+fn chunk_local_bounds() -> Aabb {
+    Aabb::from_min_max(
+        Vec3::ZERO,
+        Vec3::new(CHUNK_SIZE as f32, CHUNK_HEIGHT as f32, CHUNK_SIZE as f32),
+    )
+}
 
 #[derive(Resource, Default)]
 pub struct ChunkFocus(pub Vec2);
@@ -255,12 +266,14 @@ fn poll_chunk_meshes(
             Mesh3d(meshes.add(chunk_meshes.terrain)),
             MeshMaterial3d(terrain_material.clone()),
             transform,
+            chunk_local_bounds(),
             ChunkEntity(coord),
         ));
         commands.spawn((
             Mesh3d(meshes.add(chunk_meshes.water)),
             MeshMaterial3d(water_material.clone()),
             transform,
+            chunk_local_bounds(),
             WaterChunkEntity(coord),
         ));
 
@@ -419,8 +432,22 @@ mod mesh_version_tests {
 
     use bevy::prelude::Vec2;
 
-    use super::{chunk_priority, ChunkFocus, ChunkMeshVersions, WorldPerformanceMetrics};
+    use super::{
+        chunk_local_bounds, chunk_priority, ChunkFocus, ChunkMeshVersions,
+        WorldPerformanceMetrics,
+    };
     use crate::world::ChunkCoord;
+
+    #[test]
+    fn chunk_bounds_cover_the_entire_editable_voxel_volume() {
+        let bounds = chunk_local_bounds();
+
+        assert_eq!(bounds.min().to_array(), [0.0, 0.0, 0.0]);
+        assert_eq!(
+            bounds.max().to_array(),
+            [CHUNK_SIZE as f32, CHUNK_HEIGHT as f32, CHUNK_SIZE as f32]
+        );
+    }
 
     #[test]
     fn newer_chunk_versions_invalidate_old_mesh_results() {
