@@ -484,6 +484,69 @@ fn rebuild_dirty_chunks(
 }
 
 #[cfg(test)]
+mod world_benchmarks {
+    use std::time::Instant;
+
+    use super::{generation, mesh, ChunkCoord, VoxelWorld};
+    use super::mesh::MeshBuildStats;
+
+    /// Manual deterministic benchmark. Run with:
+    /// cargo test deterministic_world_mesh_benchmark -- --ignored --nocapture
+    ///
+    /// Timings are descriptive only; compare runs on the same machine/build.
+    #[test]
+    #[ignore = "manual performance benchmark"]
+    fn deterministic_world_mesh_benchmark() {
+        const SEEDS: [u32; 3] = [0xA17A_DEA1, 0x1234_5678, 0xC0FF_EE11];
+
+        for seed in SEEDS {
+            let mut world = VoxelWorld::default();
+            world.seed = seed;
+
+            let generation_started = Instant::now();
+            generation::generate_world(&mut world);
+            let generation_time = generation_started.elapsed();
+
+            let mut coordinates: Vec<ChunkCoord> = world.chunks.keys().copied().collect();
+            coordinates.sort_by_key(|coord| (coord.z, coord.x));
+
+            let meshing_started = Instant::now();
+            let mut terrain = MeshBuildStats::default();
+            let mut water = MeshBuildStats::default();
+
+            for coord in coordinates.iter().copied() {
+                let terrain_mesh = mesh::build_chunk_mesh(&world, coord);
+                terrain.quads += terrain_mesh.stats.quads;
+                terrain.vertices += terrain_mesh.stats.vertices;
+                terrain.indices += terrain_mesh.stats.indices;
+
+                let water_mesh = mesh::build_water_mesh(&world, coord);
+                water.quads += water_mesh.stats.quads;
+                water.vertices += water_mesh.stats.vertices;
+                water.indices += water_mesh.stats.indices;
+            }
+
+            let meshing_time = meshing_started.elapsed();
+            assert!(!coordinates.is_empty());
+            assert!(terrain.quads > 0);
+
+            println!(
+                "seed={seed:#010x} chunks={} generation_ms={:.3} meshing_ms={:.3} terrain_quads={} terrain_vertices={} terrain_indices={} water_quads={} water_vertices={} water_indices={}",
+                coordinates.len(),
+                generation_time.as_secs_f64() * 1000.0,
+                meshing_time.as_secs_f64() * 1000.0,
+                terrain.quads,
+                terrain.vertices,
+                terrain.indices,
+                water.quads,
+                water.vertices,
+                water.indices,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod mesh_version_tests {
     use std::time::Duration;
 
