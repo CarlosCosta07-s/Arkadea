@@ -83,6 +83,16 @@ The current renderer uses a custom greedy mesher, cross-batched flower geometry,
 
 They are not yet a claim of parity with specialized GPU renderers. The current runtime metrics measure CPU mesh-build duration; GPU timing, memory sampling, reproducible seed-based benchmarks, distance-based chunk unloading, occlusion culling, mesh reuse, and distance-based levels of detail remain future work. Per-camera frustum culling currently uses stable chunk-sized AABBs supplied to Bevy.
 
+## Performance measurement
+
+Run the manual deterministic CPU benchmark for three fixed world seeds:
+
+```bash
+cargo test deterministic_world_mesh_benchmark -- --ignored --nocapture
+```
+
+It reports world-generation and terrain/water mesh-build time separately, plus the produced geometry counts. Timings are machine-dependent and should only be compared under the same build and hardware conditions.
+
 ## Roadmap
 
 1. Validate the current build on desktop hardware and add correctness tests for meshing, rivers, lakes, and chunk boundaries.
