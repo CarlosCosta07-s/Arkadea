@@ -171,12 +171,6 @@ impl VoxelWorld {
         }
     }
 
-    pub fn highest_solid_y(&self, x: i32, z: i32) -> Option<i32> {
-        (0..CHUNK_HEIGHT)
-            .rev()
-            .find(|&y| self.get_block(IVec3::new(x, y, z)).is_solid())
-    }
-
     /// Returns the highest terrain/tree support block while ignoring water,
     /// ground flowers, and leaf canopies.
     pub fn highest_ground_y(&self, x: i32, z: i32) -> Option<i32> {
