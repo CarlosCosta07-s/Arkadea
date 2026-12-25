@@ -14,10 +14,22 @@ use super::{
 
 const DIMS: [i32; 3] = [CHUNK_SIZE, CHUNK_HEIGHT, CHUNK_SIZE];
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct MeshBuildStats {
+    pub(super) quads: u64,
+    pub(super) vertices: u64,
+    pub(super) indices: u64,
+}
+
+pub(super) struct MeshBuild {
+    pub(super) mesh: Mesh,
+    pub(super) stats: MeshBuildStats,
+}
+
 /// Greedy meshing merges adjacent coplanar faces with the same block material
 /// into one quad. The world is queried across chunk borders, so shared faces
 /// are culled consistently even when a neighbor is edited.
-pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
+pub(super) fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> MeshBuild {
     let mut builder = MeshBuilder::default();
     let Some(chunk) = world.chunks.get(&coord) else {
         return builder.finish();
@@ -83,7 +95,7 @@ pub fn build_chunk_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
 
 /// Water has its own translucent material. Only exposed surfaces are emitted,
 /// and adjacent water cells share no internal faces.
-pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
+pub(super) fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> MeshBuild {
     let mut builder = MeshBuilder::default();
     let Some(chunk) = world.chunks.get(&coord) else {
         return builder.finish();
@@ -482,6 +494,7 @@ struct MeshBuilder {
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
+    quad_count: u64,
 }
 
 impl MeshBuilder {
@@ -493,6 +506,7 @@ impl MeshBuilder {
         double_sided: bool,
     ) {
         let first = self.positions.len() as u32;
+        self.quad_count = self.quad_count.saturating_add(1);
         self.positions.extend_from_slice(&positions);
         self.normals.extend([normal; 4]);
         self.colors.extend([color; 4]);
@@ -518,7 +532,12 @@ impl MeshBuilder {
         }
     }
 
-    fn finish(self) -> Mesh {
+    fn finish(self) -> MeshBuild {
+        let stats = MeshBuildStats {
+            quads: self.quad_count,
+            vertices: self.positions.len() as u64,
+            indices: self.indices.len() as u64,
+        };
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -527,14 +546,15 @@ impl MeshBuilder {
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
         mesh.insert_indices(Indices::U32(self.indices));
-        mesh
+        MeshBuild { mesh, stats }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        merge_face_mask, merge_water_side_mask, merge_water_top_mask, neighbor_block, MeshBuilder,
+        build_chunk_mesh, build_water_mesh, merge_face_mask, merge_water_side_mask,
+        merge_water_top_mask, neighbor_block, MeshBuilder,
     };
     use crate::world::{
         block::BlockId,
@@ -668,6 +688,34 @@ mod tests {
         assert_eq!(builder.positions.len(), 4);
         assert_eq!(builder.indices.len(), 6);
         assert!(mask.iter().all(|visible| !visible));
+    }
+
+    #[test]
+    fn isolated_solid_block_reports_six_visible_quads() {
+        let mut world = VoxelWorld::default();
+        let coord = ChunkCoord { x: 0, z: 0 };
+        let mut chunk = ChunkData::new();
+        chunk.set(4, 12, 4, BlockId::Stone);
+        world.chunks.insert(coord, chunk);
+
+        let built = build_chunk_mesh(&world, coord);
+        assert_eq!(built.stats.quads, 6);
+        assert_eq!(built.stats.vertices, 24);
+        assert_eq!(built.stats.indices, 36);
+    }
+
+    #[test]
+    fn isolated_water_voxel_reports_one_top_and_four_bank_quads() {
+        let mut world = VoxelWorld::default();
+        let coord = ChunkCoord { x: 0, z: 0 };
+        let mut chunk = ChunkData::new();
+        chunk.set(4, 12, 4, BlockId::Water);
+        world.chunks.insert(coord, chunk);
+
+        let built = build_water_mesh(&world, coord);
+        assert_eq!(built.stats.quads, 5);
+        assert_eq!(built.stats.vertices, 20);
+        assert_eq!(built.stats.indices, 30);
     }
 
     #[test]
