@@ -164,8 +164,8 @@ struct ChunkMeshes {
 struct DirtyChunkMeshes {
     coord: ChunkCoord,
     version: u64,
-    terrain: Mesh,
-    water: Mesh,
+    terrain: mesh::MeshBuild,
+    water: mesh::MeshBuild,
     build_time: Duration,
 }
 
