@@ -22,13 +22,13 @@ The current prototype contains:
 - Greedy chunk meshing that fuses adjacent coplanar faces of the same block type.
 - Separate translucent water meshes with greedy merging on exposed top surfaces and vertical banks, plus batched crossed flower geometry.
 - Stable full-chunk AABBs on terrain and water meshes, enabling Bevy's built-in camera frustum culling while keeping bounds correct after voxel edits.
-- Background world generation with at most eight initial chunk-mesh jobs in flight, scheduled by distance from the spawn/player focus and uploaded at most four per frame.
+- Demand-driven chunk-mesh residency in a configurable circular radius around the player (default: three chunks), with up to eight background builds in flight and at most four mesh uploads per frame.
 - Asynchronous dirty-chunk remeshing prioritized by player distance, with coalesced edits, eight-job limits, compact snapshots of edited chunks plus their cardinal neighbors, and per-chunk version checks that discard stale results.
 - Runtime mesh-build metrics for completed initial/dirty jobs, average and peak build time, and discarded stale results.
 - Live terrain/water geometry counters for quads, vertices, and indices; per-chunk replacements update totals instead of counting obsolete mesh revisions.
 - First-person movement, jumping, sprinting, block selection, and voxel editing.
 
-This is an active prototype, not a finished or yet performance-certified game. The starting region is bounded. Infinite chunk streaming, caves, a full fluid simulation, inventory, crafting, saving/loading, multiplayer, and platform ports are still future work.
+This is an active prototype, not a finished or yet performance-certified game. The generated voxel dataset is still bounded to 9 × 9 chunks; only render meshes are streamed in and out around the player, while voxel data stays resident in memory. Infinite geographic generation, data-level eviction, persistent edits, caves, a full fluid simulation, inventory, crafting, saving/loading, multiplayer, and platform ports are still future work.
 
 ## Build and run
 
@@ -97,7 +97,7 @@ It reports world-generation and terrain/water mesh-build time separately, plus t
 
 1. Validate the current build on desktop hardware and add correctness tests for meshing, rivers, lakes, and chunk boundaries.
 2. Profile CPU time, GPU time, memory, and mesh size on representative worlds.
-3. Add chunk streaming, frustum/distance culling, and LOD.
+3. Extend streaming from render meshes to geographic tile generation, voxel-data persistence/eviction, and distance-based LOD; frustum culling and render-mesh residency are now implemented.
 4. Improve terrain erosion, watershed outlets, coast transitions, forest structure, and seasonal vegetation.
 5. Add caves, soil layers, resource distribution, and richer real-world biomes.
 6. Add inventory, crafting, building tools, and versioned world persistence.
