@@ -67,7 +67,7 @@ World generation runs on Bevy's asynchronous compute pool. A shared immutable vo
 
 Edits use a separate asynchronous remeshing path. Dirty coordinates are coalesced and prioritized by squared distance from the player's current chunk. Each dirty-remesh batch uses a compact immutable snapshot containing only its target chunks and their four cardinal neighbors, preserving border-face visibility without cloning unrelated world data. At most eight dirty-chunk builds may be in flight. Every chunk has a monotonically increasing mesh version; a worker result is applied only if its version is still current. If a chunk changes while its worker is running, the stale result is discarded and the latest version is queued again. This prevents an older mesh from overwriting a newer edit while keeping expensive mesh construction off the main thread.
 
-`WorldPerformanceMetrics` records completed initial and dirty mesh builds, the latest/average/peak CPU build duration, and the number of stale results discarded. These counters are instrumentation, not a benchmark claim: they do not yet measure GPU execution time, frame pacing, or memory use.
+`WorldPerformanceMetrics` records completed initial and dirty mesh builds, the latest/average/peak CPU build duration, and the number of stale results discarded. It also tracks the current terrain and water quad, vertex, and index totals across uploaded chunks. When a dirty mesh replaces an existing chunk, its previous geometry counts are subtracted before the new counts are added, so rebuilds do not inflate the reported live totals. These counters are instrumentation, not a benchmark claim: they do not yet measure GPU execution time, frame pacing, or GPU memory use.
 
 ## Performance work still required
 
