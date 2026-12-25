@@ -20,7 +20,7 @@ The current prototype contains:
 - Temperate woodland flowers: bluebells, wood anemones, primroses, wild garlic, foxgloves, lily-of-the-valley, violets, snowdrops, and buttercups.
 - Meadow flowers: daisies, poppies, and lavender.
 - Greedy chunk meshing that fuses adjacent coplanar faces of the same block type.
-- Separate translucent water meshes and batched crossed flower geometry.
+- Separate translucent water meshes with greedy merging on exposed top surfaces and vertical banks, plus batched crossed flower geometry.
 - Stable full-chunk AABBs on terrain and water meshes, enabling Bevy's built-in camera frustum culling while keeping bounds correct after voxel edits.
 - Background world generation with at most eight initial chunk-mesh jobs in flight, scheduled by distance from the spawn/player focus and uploaded at most four per frame.
 - Asynchronous dirty-chunk remeshing prioritized by player distance, with coalesced edits, eight-job limits, compact snapshots of edited chunks plus their cardinal neighbors, and per-chunk version checks that discard stale results.
