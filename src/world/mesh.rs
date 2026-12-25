@@ -108,37 +108,58 @@ pub fn build_water_mesh(world: &VoxelWorld, coord: ChunkCoord) -> Mesh {
         merge_water_top_mask(&mut builder, &mut top_mask, y);
     }
 
-    // Vertical banks remain individual quads for now. They are a smaller
-    // fraction of water geometry and will be merged with material-aware masks
-    // once water level/flow metadata is introduced.
-    for y in 0..CHUNK_HEIGHT {
-        for z in 0..CHUNK_SIZE {
-            for x in 0..CHUNK_SIZE {
-                if !chunk.get(x, y, z).is_water() {
-                    continue;
+    // Merge exposed vertical banks as well. A mask is built for each
+    // horizontal plane and direction, so a long flat riverbank becomes a
+    // small number of quads instead of one quad per water voxel.
+    for axis in [0_usize, 2_usize] {
+        let u_axis = if axis == 0 { 2 } else { 0 };
+        let u_size = CHUNK_SIZE as usize;
+        let v_size = CHUNK_HEIGHT as usize;
+
+        for sign in [-1_i32, 1_i32] {
+            let mut side_mask = vec![false; u_size * v_size];
+
+            // Rebuild one compact mask per plane. This keeps faces belonging to
+            // different world-space planes from being merged into one polygon.
+            for plane in 0..CHUNK_SIZE {
+                side_mask.fill(false);
+                for y in 0..CHUNK_HEIGHT {
+                    for u in 0..CHUNK_SIZE {
+                        let mut local = [0_i32; 3];
+                        local[axis] = plane;
+                        local[u_axis] = u;
+                        local[1] = y;
+
+                        if !chunk.get(local[0], local[1], local[2]).is_water() {
+                            continue;
+                        }
+
+                        let mut neighbor_local = local;
+                        neighbor_local[axis] += sign;
+                        let neighbor = neighbor_block(world, chunk, coord, neighbor_local);
+                        if !neighbor.is_water() && !neighbor.is_solid() {
+                            side_mask[y as usize * u_size + u as usize] = true;
+                        }
+                    }
                 }
 
-                for (direction, corners, normal, _) in WATER_FACES {
-                    if direction[1] != 0 {
-                        continue;
-                    }
-                    let neighbor = neighbor_block(
-                        world,
-                        chunk,
-                        coord,
-                        [x + direction[0], y + direction[1], z + direction[2]],
-                    );
-                    if neighbor.is_water() || neighbor.is_solid() {
-                        continue;
-                    }
-
-                    let positions = corners.map(|corner| [
-                        x as f32 + corner[0],
-                        y as f32 + corner[1],
-                        z as f32 + corner[2],
-                    ]);
-                    builder.quad(positions, normal, [0.78, 0.91, 1.0, 0.78], false);
-                }
+                let mut base = [0.0_f32; 3];
+                base[axis] = if sign > 0 {
+                    (plane + 1) as f32
+                } else {
+                    plane as f32
+                };
+                merge_water_side_mask(
+                    &mut builder,
+                    &mut side_mask,
+                    base,
+                    axis,
+                    sign,
+                    u_axis,
+                    1,
+                    u_size,
+                    v_size,
+                );
             }
         }
     }
@@ -164,6 +185,83 @@ fn neighbor_block(
         local[1],
         coord.z * CHUNK_SIZE + local[2],
     ))
+}
+
+fn merge_water_side_mask(
+    builder: &mut MeshBuilder,
+    mask: &mut [bool],
+    plane_base: [f32; 3],
+    normal_axis: usize,
+    sign: i32,
+    u_axis: usize,
+    v_axis: usize,
+    u_size: usize,
+    v_size: usize,
+) {
+    for v in 0..v_size {
+        let mut u = 0;
+        while u < u_size {
+            let index = v * u_size + u;
+            if !mask[index] {
+                u += 1;
+                continue;
+            }
+
+            let mut width = 1;
+            while u + width < u_size && mask[index + width] {
+                width += 1;
+            }
+
+            let mut height = 1;
+            'height: while v + height < v_size {
+                for offset in 0..width {
+                    if !mask[(v + height) * u_size + u + offset] {
+                        break 'height;
+                    }
+                }
+                height += 1;
+            }
+
+            for row in 0..height {
+                for column in 0..width {
+                    mask[(v + row) * u_size + u + column] = false;
+                }
+            }
+
+            let mut base = plane_base;
+            base[u_axis] += u as f32;
+            base[v_axis] += v as f32;
+
+            let mut along_u = [0.0_f32; 3];
+            let mut along_v = [0.0_f32; 3];
+            along_u[u_axis] = width as f32;
+            along_v[v_axis] = height as f32;
+
+            let p0 = base;
+            let p1 = add_vec(base, along_u);
+            let p2 = add_vec(p1, along_v);
+            let p3 = add_vec(base, along_v);
+
+            // X-facing masks use Z × Y, while Z-facing masks use X × Y.
+            // Reverse the vertex order when that cross product opposes normal.
+            let winding_matches = if normal_axis == 0 {
+                sign < 0
+            } else {
+                sign > 0
+            };
+            let positions = if winding_matches {
+                [p0, p1, p2, p3]
+            } else {
+                [p0, p3, p2, p1]
+            };
+
+            let mut normal = [0.0_f32; 3];
+            normal[normal_axis] = sign as f32;
+            builder.quad(positions, normal, [0.78, 0.91, 1.0, 0.78], false);
+
+            u += width;
+        }
+    }
 }
 
 fn merge_water_top_mask(builder: &mut MeshBuilder, mask: &mut [bool], y: i32) {
@@ -219,45 +317,6 @@ fn merge_water_top_mask(builder: &mut MeshBuilder, mask: &mut [bool], y: i32) {
         }
     }
 }
-
-const WATER_FACES: [([i32; 3], [[f32; 3]; 4], [f32; 3], f32); 6] = [
-    (
-        [0, 1, 0],
-        [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]],
-        [0.0, 1.0, 0.0],
-        1.0,
-    ),
-    (
-        [0, -1, 0],
-        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-        [0.0, -1.0, 0.0],
-        1.0,
-    ),
-    (
-        [1, 0, 0],
-        [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]],
-        [1.0, 0.0, 0.0],
-        1.0,
-    ),
-    (
-        [-1, 0, 0],
-        [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]],
-        [-1.0, 0.0, 0.0],
-        1.0,
-    ),
-    (
-        [0, 0, 1],
-        [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]],
-        [0.0, 0.0, 1.0],
-        1.0,
-    ),
-    (
-        [0, 0, -1],
-        [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
-        [0.0, 0.0, -1.0],
-        1.0,
-    ),
-];
 
 fn merge_face_mask(
     builder: &mut MeshBuilder,
@@ -474,7 +533,9 @@ impl MeshBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_face_mask, merge_water_top_mask, neighbor_block, MeshBuilder};
+    use super::{
+        merge_face_mask, merge_water_side_mask, merge_water_top_mask, neighbor_block, MeshBuilder,
+    };
     use crate::world::{
         block::BlockId,
         chunk::{ChunkCoord, ChunkData},
@@ -530,6 +591,29 @@ mod tests {
         );
         assert_eq!(builder.positions.len(), 4);
         assert_eq!(builder.indices.len(), 6);
+    }
+
+    #[test]
+    fn a_flat_water_bank_merges_into_one_quad_with_outward_normal() {
+        let mut builder = MeshBuilder::default();
+        let mut mask = vec![true; 2 * 2];
+
+        merge_water_side_mask(
+            &mut builder,
+            &mut mask,
+            [1.0, 0.0, 0.0],
+            0,
+            1,
+            2,
+            1,
+            2,
+            2,
+        );
+
+        assert_eq!(builder.positions.len(), 4);
+        assert_eq!(builder.indices.len(), 6);
+        assert!(builder.normals.iter().all(|normal| *normal == [1.0, 0.0, 0.0]));
+        assert!(mask.iter().all(|visible| !visible));
     }
 
     #[test]
