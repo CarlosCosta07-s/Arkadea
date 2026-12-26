@@ -22,7 +22,7 @@ jobs:
       - name: Install native and virtual-display dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev xvfb imagemagick xdotool libgl1-mesa-dri libegl1-mesa mesa-vulkan-drivers
+          sudo apt-get install --yes pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev xvfb imagemagick xdotool libgl1-mesa-dri libegl1 mesa-vulkan-drivers
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
