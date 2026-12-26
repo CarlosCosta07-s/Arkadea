@@ -215,7 +215,7 @@ impl Plugin for WorldPlugin {
             .init_resource::<PendingChunkMeshes>()
             .init_resource::<ChunkMeshVersions>()
             .init_resource::<DirtyChunkRebuilds>()
-            .add_systems(Startup, start_world_generation)
+            .add_systems(Startup, (start_world_generation, spawn_world_lighting))
             .add_systems(
                 Update,
                 (
@@ -229,6 +229,23 @@ impl Plugin for WorldPlugin {
                     .chain(),
             );
     }
+}
+
+fn spawn_world_lighting(mut commands: Commands) {
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(1.0, 0.94, 0.84),
+            illuminance: 24_000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_rotation(Quat::from_euler(
+            EulerRot::XYZ,
+            -0.88,
+            -0.58,
+            0.0,
+        )),
+    ));
 }
 
 fn chunk_priority(coord: ChunkCoord, focus: &ChunkFocus) -> (i64, i32, i32) {

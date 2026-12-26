@@ -89,6 +89,11 @@ fn spawn_player_when_ready(
 
     commands.spawn((
         Camera3d::default(),
+        AmbientLight {
+            color: Color::srgb(0.72, 0.82, 1.0),
+            brightness: 145.0,
+            ..default()
+        },
         Transform::from_xyz(
             x as f32 + 0.5,
             ground_y as f32 + 1.0 + EYE_HEIGHT,

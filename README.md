@@ -27,6 +27,7 @@ The current prototype contains:
 - Runtime mesh-build metrics for completed initial/dirty jobs, average and peak build time, and discarded stale results.
 - Live terrain/water geometry counters for quads, vertices, and indices; per-chunk replacements update totals instead of counting obsolete mesh revisions.
 - A compact in-game hotbar, selected-block feedback, centered aiming marker, control hints, and an optional F3 runtime diagnostics panel.
+- Explicit camera ambient lighting and one sun-like directional light with cascaded shadows for PBR terrain and vegetation.
 - First-person movement, jumping, sprinting, block selection, and voxel editing.
 
 This is an active prototype, not a finished or yet performance-certified game. The generated voxel dataset is still bounded to 9 × 9 chunks; only render meshes are streamed in and out around the player, while voxel data stays resident in memory. Infinite geographic generation, data-level eviction, persistent edits, caves, a full fluid simulation, inventory, crafting, saving/loading, multiplayer, and platform ports are still future work.
@@ -84,6 +85,10 @@ Voxel data is independent from render meshes. The geographic map is also indepen
 The current renderer uses a custom greedy mesher, cross-batched flower geometry, a separate water pass, immutable world snapshots for worker tasks, version-checked asynchronous dirty-chunk rebuilds, and staged uploads. These are original implementations of general ideas explored in high-performance voxel renderers and chunk-generation mods.
 
 They are not yet a claim of parity with specialized GPU renderers. The current runtime metrics measure CPU mesh-build duration; GPU timing, memory sampling, reproducible seed-based benchmarks, distance-based chunk unloading, occlusion culling, mesh reuse, and distance-based levels of detail remain future work. Per-camera frustum culling currently uses stable chunk-sized AABBs supplied to Bevy.
+
+## Real gameplay captures
+
+The `Gameplay capture` GitHub Actions workflow starts the compiled game in a virtual X11 display and uploads PNG captures of the running renderer, including a second capture with the F3 diagnostics panel. These are automated runtime captures, not concept art. Trigger the workflow from the Actions tab or use the initial run linked in the commit history.
 
 ## Performance measurement
 
